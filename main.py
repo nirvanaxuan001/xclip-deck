@@ -1,6 +1,6 @@
-# main.py - decky-send plugin entry point
+# main.py - xclip-deck plugin entry point
 #
-# This is the main entry point for the decky-send plugin.
+# This is the main entry point for the xclip-deck plugin.
 # All functionality has been modularized into py_modules/ directory.
 #
 # Modules:
@@ -28,6 +28,8 @@ import config
 import utils
 import file_operations
 import server_manager
+import server_lifecycle
+import wetype_sync
 
 
 class Plugin:
@@ -66,6 +68,32 @@ class Plugin:
     
     # Lock for preventing race conditions during server operations
     _server_lock = None  # will be initialized as threading.Lock()
+    # Lifecycle supervision (see py_modules/server_lifecycle.py)
+    server_desired = False           # user intent, mirrored in the switch file
+    server_started_ts = 0.0          # unix timestamp of the last healthy start
+    server_sockets = None            # raw listening sockets (forced release)
+    server_generation = 0            # guards stale server-thread teardown
+    last_error = ""
+
+    # WeType clipboard sync (see py_modules/wetype_sync.py)
+    wetype_enabled = False
+    wetype_poll_interval = 90
+    wetype_clipboard_backend = "auto"
+    wetype_device_name = "Steam Deck"
+    wetype_binary_path = ""
+    wetype_proc = None
+    wetype_log_handle = None
+    wetype_started_at = 0.0
+    wetype_last_sync_at = 0.0
+    wetype_last_version = 0
+    wetype_last_error = ""
+    wetype_pairing = None
+    wetype_restart_attempts = 0
+    wetype_next_retry = 0.0
+    wetype_watchdog_thread = None
+    wetype_stop_event = None
+    wetype_lock = None
+
     
     # ==========================================================================
     # Path Variables (from config)
@@ -73,7 +101,7 @@ class Plugin:
     
     downloads_dir = config.DOWNLOADS_DIR
     share_dir = config.SHARE_DIR
-    decky_send_dir = config.DECKY_SEND_DIR
+    data_dir = config.DATA_DIR
     text_file_path = config.TEXT_FILE_PATH
     switch_file_path = config.SWITCH_FILE_PATH
     auto_copy_text_enabled = False
@@ -105,13 +133,14 @@ class Plugin:
         If _main returns, the plugin may be considered "done" and resources could be cleaned up.
         This is why we have a "while True" loop at the end, similar to ToMoon plugin.
         """
-        decky.logger.info("decky-send plugin initialized")
-        config.logger.info("decky-send plugin initialized (config logger)")
+        decky.logger.info("xclip-deck plugin initialized")
+        config.logger.info("xclip-deck plugin initialized (config logger)")
         self.main_loop = asyncio.get_running_loop()
+        server_lifecycle.init_lifecycle(self)
         
         # Ensure required directories exist
         os.makedirs(self.downloads_dir, exist_ok=True)
-        os.makedirs(self.decky_send_dir, exist_ok=True)
+        os.makedirs(self.data_dir, exist_ok=True)
         
         # Create switch file if it doesn't exist
         if not os.path.exists(self.switch_file_path):
@@ -125,6 +154,9 @@ class Plugin:
         
         # Load saved settings
         await server_manager.load_settings(self)
+
+        # Normalise persisted WeType settings (clamp interval / validate backend).
+        wetype_sync.init_state(self)
 
         # Ensure downloads directory exists after loading settings
         try:
@@ -143,22 +175,17 @@ class Plugin:
             if switch_value == '1':
                 # Force start servers
                 decky.logger.info("Switch file is 1, forcing servers to start")
-                
-                # Stop servers if they're already running to force restart
-                if self.server_running:
-                    decky.logger.info("Servers already running, stopping first")
-                    await server_manager.stop_server(self)
-                
-                # Start main server
+                self.server_desired = True
+
+                # start_server() is idempotent and health-checked: an already
+                # healthy instance is adopted, a zombie listener is recycled.
                 await server_manager.start_server(self, self.server_port)
                 
             elif switch_value == '0':
                 # Force stop servers
                 decky.logger.info("Switch file is 0, forcing servers to stop")
-                
-                # Stop server if running
-                if self.server_running:
-                    await server_manager.stop_server(self)
+                self.server_desired = False
+                await server_manager.stop_server(self)
                     
         except Exception as e:
             decky.logger.error(f"Failed to handle switch file: {e}")
@@ -170,18 +197,24 @@ class Plugin:
         # Start watchdog health monitor
         decky.logger.info("Starting watchdog health monitor")
         server_manager.start_watchdog(self)
+
+        # Start WeType clipboard sync if the user enabled it.
+        try:
+            await wetype_sync.on_plugin_start(self)
+        except Exception as wetype_error:
+            decky.logger.error(f"Failed to start WeType sync: {wetype_error}")
         
         # IMPORTANT: Keep _main running forever!
         # This is crucial for plugin stability. If _main returns, Decky may clean up
         # plugin resources, causing servers to stop unexpectedly.
         # This pattern is used by ToMoon and other stable Decky plugins.
-        decky.logger.info("decky-send plugin entering keep-alive loop")
+        decky.logger.info("xclip-deck plugin entering keep-alive loop")
         while True:
             await asyncio.sleep(60)
     
     async def _unload(self):
         """Plugin unload handler with complete resource cleanup"""
-        decky.logger.info("Unloading decky-send plugin")
+        decky.logger.info("Unloading xclip-deck plugin")
         
         # Stop watchdog thread first
         try:
@@ -189,6 +222,13 @@ class Plugin:
             decky.logger.info("Stopped watchdog health monitor")
         except Exception as e:
             decky.logger.error(f"Error stopping watchdog: {e}")
+
+        # Stop the WeType clipboard daemon before the Python process goes away.
+        try:
+            await wetype_sync.on_plugin_stop(self)
+            decky.logger.info("Stopped WeType clipboard daemon")
+        except Exception as e:
+            decky.logger.error(f"Error stopping WeType daemon: {e}")
         
         # Stop monitor thread
         if self.monitor_stop_event:
@@ -202,11 +242,15 @@ class Plugin:
             except Exception as e:
                 decky.logger.error(f"Error stopping server during unload: {e}")
         
-        decky.logger.info("decky-send plugin unloaded successfully")
+        decky.logger.info("xclip-deck plugin unloaded successfully")
     
     async def _uninstall(self):
         """Plugin uninstall handler"""
-        decky.logger.info("Uninstalling decky-send plugin")
+        decky.logger.info("Uninstalling xclip-deck plugin")
+        try:
+            await wetype_sync.on_plugin_stop(self)
+        except Exception as e:
+            decky.logger.error(f"Error stopping WeType daemon on uninstall: {e}")
     
     # ==========================================================================
     # Frontend API Methods (called via callPluginMethod)
@@ -427,6 +471,136 @@ class Plugin:
                 "url": ""
             }
     
+    # ==========================================================================
+    # WeType Clipboard Sync API (QAM + remote web UI)
+    # ==========================================================================
+
+    async def get_wetype_status(self) -> dict:
+        """Return the full WeType snapshot (daemon, pairing, devices, clipboard)."""
+        try:
+            return await asyncio.to_thread(wetype_sync.snapshot, self)
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    async def set_wetype_enabled(self, enabled: bool) -> dict:
+        """Enable/disable the clipboard sync daemon and persist the preference."""
+        try:
+            target = bool(enabled)
+            self.wetype_enabled = target
+            await server_manager.save_settings(self)
+            if target:
+                wetype_sync.start_watchdog(self)
+                result = await asyncio.to_thread(wetype_sync.start_daemon, self, "ui_enable")
+            else:
+                result = await asyncio.to_thread(wetype_sync.stop_daemon, self, "ui_disable")
+            snapshot = await asyncio.to_thread(wetype_sync.snapshot, self)
+            snapshot["status"] = "success"
+            snapshot["message"] = result.get("message", "")
+            return snapshot
+        except Exception as e:
+            self.wetype_last_error = str(e)
+            config.logger.error(f"Failed to toggle WeType sync: {e}")
+            snapshot = await asyncio.to_thread(wetype_sync.snapshot, self)
+            snapshot["status"] = "error"
+            snapshot["message"] = str(e)
+            return snapshot
+
+    async def wetype_pair(self, code: str) -> dict:
+        """Submit the 6-digit code shown by the mobile WeType app."""
+        try:
+            return await asyncio.to_thread(wetype_sync.pair, self, code)
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    async def wetype_sync_now(self) -> dict:
+        """Trigger an immediate pull from the WeType server."""
+        try:
+            return await asyncio.to_thread(wetype_sync.sync_now, self)
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    async def wetype_unbind(self, uin: int) -> dict:
+        """Unbind one paired device by Uin."""
+        try:
+            await asyncio.to_thread(wetype_sync.control_unbind, self, uin)
+            await asyncio.to_thread(wetype_sync.refresh, self)
+            return {"status": "success", "message": "已解绑"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    async def wetype_restart(self) -> dict:
+        """Restart the daemon (also clears the watchdog backoff)."""
+        try:
+            def _restart():
+                wetype_sync.stop_daemon(self, "ui_restart")
+                return wetype_sync.start_daemon(self, "ui_restart")
+            result = await asyncio.to_thread(_restart)
+            self.wetype_restart_attempts = 0
+            self.wetype_next_retry = 0.0
+            wetype_sync.start_watchdog(self)
+            return {"status": "success", **result}
+        except Exception as e:
+            self.wetype_last_error = str(e)
+            return {"status": "error", "message": str(e)}
+
+    async def wetype_self_check(self) -> dict:
+        """Diagnostics: binary, clipboard tools, backend, env, socket."""
+        try:
+            return await asyncio.to_thread(wetype_sync.self_check, self)
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    async def get_wetype_log(self, lines: int = 80) -> dict:
+        try:
+            count = max(1, min(500, int(lines)))
+            return {
+                "status": "success",
+                "lines": await asyncio.to_thread(wetype_sync.tail_log, self, count),
+            }
+        except Exception as e:
+            return {"status": "error", "message": str(e), "lines": []}
+
+    async def set_wetype_settings(self, poll_interval=None, backend=None, device_name=None) -> dict:
+        """Update sync settings; restart the daemon when runtime flags change."""
+        try:
+            changed = False
+            if poll_interval is not None:
+                value = wetype_sync._clamp_interval(poll_interval)
+                if value != self.wetype_poll_interval:
+                    self.wetype_poll_interval = value
+                    changed = True
+            if backend is not None:
+                value = str(backend or "auto").strip().lower()
+                if value not in wetype_sync.VALID_BACKENDS:
+                    return {"status": "error", "message": "剪贴板后端只能是 auto/wayland/x11"}
+                if value != self.wetype_clipboard_backend:
+                    self.wetype_clipboard_backend = value
+                    changed = True
+            if device_name is not None:
+                value = str(device_name or "").strip() or wetype_sync.DEFAULT_DEVICE_NAME
+                if value != self.wetype_device_name:
+                    self.wetype_device_name = value
+                    changed = True
+
+            await server_manager.save_settings(self)
+
+            if (
+                changed
+                and self.wetype_enabled
+                and await asyncio.to_thread(wetype_sync.is_running, self)
+            ):
+                def _restart():
+                    wetype_sync.stop_daemon(self, "settings_changed")
+                    return wetype_sync.start_daemon(self, "settings_changed")
+                await asyncio.to_thread(_restart)
+
+            snapshot = await asyncio.to_thread(wetype_sync.snapshot, self)
+            snapshot["status"] = "success"
+            snapshot["changed"] = changed
+            return snapshot
+        except Exception as e:
+            return {"status": "error", "message": str(e), "changed": False}
+
     # ==========================================================================
     # Internal Helper Methods (for backward compatibility)
     # ==========================================================================

@@ -1,7 +1,7 @@
 {
-  "name": "decky-send",
-  "version": "0.7.8",
-  "description": "通过局域网在设备间传输文件到 Steam Deck",
+  "name": "xclip-deck",
+  "version": "1.0.0",
+  "description": "在 Steam Deck 上传文件、同步微信输入法剪贴板",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/panyiwei-home/Decky-send.git"
+    "url": "git+https://github.com/nirvanaxuan001/xclip-deck.git"
   },
   "keywords": [
     "decky",
@@ -19,12 +19,12 @@
     "steam-deck",
     "deck"
   ],
-  "author": "Panyiwei",
+  "author": "nirvanaxuan001",
   "license": "GPL-3.0-only",
   "bugs": {
-    "url": "https://github.com/panyiwei-home/Decky-send/issues"
+    "url": "https://github.com/nirvanaxuan001/xclip-deck/issues"
   },
-  "homepage": "https://github.com/panyiwei-home/Decky-send#readme",
+  "homepage": "https://github.com/nirvanaxuan001/xclip-deck#readme",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^4.11.0",

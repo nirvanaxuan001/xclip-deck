@@ -121890,7 +121890,7 @@ s($,"bsu","aVa",()=>A.aRH(B.a_7,t.N))
 s($,"bsH","b5W",()=>{var q=t.K
 return new A.avY(new A.acR(A.u(q,A.am("ae<c5>")),A.u(q,t.V4)))})
 s($,"bsK","b5Y",()=>new A.aqe(A.u(t.N,A.am("ae<c5?>?(c5?)"))))
-s($,"bpU","b43",()=>A.fp("https://github.com/panyiwei-home/Friendeck/releases",0,null))
+s($,"bpU","b43",()=>A.fp("https://github.com/nirvanaxuan001/xclip-deck/releases",0,null))
 s($,"bqc","b4i",()=>A.bA("\\x1B\\][^\\x07]*(?:\\x07|\\x1B\\\\)",!0,!1))
 s($,"bqb","b4h",()=>A.bA("\\x1B\\[[0-?]*[ -/]*[@-~]",!0,!1))
 s($,"bqd","b4j",()=>A.bA("\\x1B[@-Z\\\\-_]",!0,!1))

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1116">
+  <title>微信输入法剪贴板同步</title>
+  <style>
+    :root {
+      --surface: #0d1116;
+      --surface-container: #111b28;
+      --surface-container-high: #172231;
+      --outline: #2f3b4b;
+      --outline-variant: #4d5a6d;
+      --on-surface: #e8eef7;
+      --on-surface-variant: #9cabbd;
+      --primary: #07c160;
+      --primary-dark: #05a150;
+      --error: #ff8a80;
+      --radius-large: 20px;
+      --radius-medium: 16px;
+      --radius-small: 12px;
+      --space-1: 6px;
+      --space-2: 10px;
+      --space-3: 14px;
+      --space-4: 18px;
+      --space-5: 24px;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--surface);
+      color: var(--on-surface);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body { min-height: 100vh; }
+
+    .wrap {
+      max-width: 620px;
+      margin: 0 auto;
+      padding: var(--space-5) var(--space-4) 48px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+    }
+
+    header.brand {
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+      padding: var(--space-2) 0 var(--space-1);
+    }
+
+    .brand-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--primary), #0a9f56);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: 700;
+      color: #06231a;
+      flex: 0 0 auto;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      color: var(--on-surface-variant);
+    }
+
+    .card {
+      background: var(--surface-container);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius-medium);
+      padding: var(--space-4);
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+    }
+
+    .card h2 {
+      margin: 0 0 var(--space-2);
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-2);
+      padding: 7px 0;
+      border-bottom: 1px dashed rgba(77, 90, 109, 0.35);
+      font-size: 0.88rem;
+    }
+
+    .row:last-child { border-bottom: none; }
+
+    .row span { color: var(--on-surface-variant); }
+
+    .row strong {
+      font-weight: 600;
+      text-align: right;
+      word-break: break-word;
+    }
+
+    .hint {
+      margin: var(--space-2) 0 0;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: var(--on-surface-variant);
+    }
+
+    .error {
+      margin: var(--space-2) 0 0;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: var(--error);
+      word-break: break-word;
+      white-space: pre-wrap;
+    }
+
+    input[type="text"], input[inputmode="numeric"] {
+      width: 100%;
+      margin-top: var(--space-2);
+      padding: 12px 14px;
+      font-size: 1.25rem;
+      letter-spacing: 0.4em;
+      text-align: center;
+      color: var(--on-surface);
+      background: var(--surface-container-high);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-small);
+      outline: none;
+    }
+
+    input:focus { border-color: var(--primary); }
+
+    button {
+      width: 100%;
+      min-height: 46px;
+      margin-top: var(--space-3);
+      padding: 0 18px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--on-surface);
+      background: var(--surface-container-high);
+      border: 1px solid var(--outline-variant);
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:hover { background: #1f2b3c; }
+    button:active { background: #26344a; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #04231a;
+      border-radius: var(--radius-medium);
+    }
+
+    button.primary:hover { background: var(--primary-dark); }
+    button.primary:active { background: #048a45; }
+
+    button.danger {
+      color: var(--error);
+      border-color: rgba(255, 138, 128, 0.4);
+      background: transparent;
+      min-height: 36px;
+      width: auto;
+      margin-top: 0;
+      padding: 0 16px;
+      font-size: 0.8rem;
+    }
+
+    ul.devices {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    ul.devices li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      padding: 10px 12px;
+      background: var(--surface-container-high);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius-small);
+      font-size: 0.88rem;
+    }
+
+    ul.devices li.empty {
+      justify-content: center;
+      color: var(--on-surface-variant);
+      border-style: dashed;
+    }
+
+    footer {
+      margin-top: var(--space-4);
+      font-size: 0.72rem;
+      line-height: 1.6;
+      color: var(--on-surface-variant);
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      background: rgba(7, 193, 96, 0.14);
+      color: #6ee7a8;
+      border: 1px solid rgba(7, 193, 96, 0.3);
+    }
+
+    .pill.warn {
+      background: rgba(255, 138, 128, 0.12);
+      color: var(--error);
+      border-color: rgba(255, 138, 128, 0.3);
+    }
+
+    .hidden { display: none !important; }
+
+    body.embed .wrap { padding-top: var(--space-3); }
+    body.embed header.brand { display: none; }
+    body.embed footer { display: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="brand">
+      <div class="brand-mark">微</div>
+      <div>
+        <h1>微信输入法剪贴板</h1>
+        <p>手机与 Steam Deck 跨设备粘贴</p>
+      </div>
+    </header>
+
+    <section class="card" id="status-card">
+      <h2>同步状态</h2>
+      <div class="row"><span>服务</span><strong id="daemon-status">加载中…</strong></div>
+      <div class="row"><span>绑定</span><strong id="pair-status">-</strong></div>
+      <div class="row"><span>上次同步</span><strong id="last-sync">-</strong></div>
+      <div class="row"><span>剪贴板后端</span><strong id="backend">-</strong></div>
+      <div class="row"><span>轮询间隔</span><strong id="poll-interval">-</strong></div>
+      <p class="error hidden" id="error-line"></p>
+    </section>
+
+    <section class="card" id="disabled-card">
+      <h2>同步未启用</h2>
+      <p class="hint">在 Deck 的插件面板里打开「启用剪贴板同步」，或直接点下面的按钮。</p>
+      <button class="primary" id="enable-btn">启用同步</button>
+      <p class="error hidden" id="enable-error"></p>
+    </section>
+
+    <section class="card hidden" id="pair-card">
+      <h2>绑定手机</h2>
+      <p class="hint">手机微信输入法 →「跨设备粘贴」→ 显示配对码，在这里输入后点「绑定」，再在手机上确认。</p>
+      <input id="pair-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位配对码">
+      <button class="primary" id="pair-btn">绑定</button>
+      <p class="hint hidden" id="pair-state"></p>
+    </section>
+
+    <section class="card hidden" id="devices-card">
+      <h2>已绑定设备</h2>
+      <ul class="devices" id="device-list"><li class="empty">暂无绑定设备</li></ul>
+    </section>
+
+    <section class="card hidden" id="sync-card">
+      <button class="primary" id="sync-btn">立即同步</button>
+      <p class="hint hidden" id="sync-state"></p>
+    </section>
+
+    <footer>
+      非官方协议实现 · 仅在手机与 Deck 处于同一账号设备组时可用<br>
+      同步内容为纯文本，图片/文件暂不支持
+    </footer>
+  </main>
+
+  <script src="wetype.js"></script>
+</body>
+</html>

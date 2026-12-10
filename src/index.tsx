@@ -35,7 +35,7 @@ import { QRCodeCanvas } from "qrcode.react";
 // Define callable functions to communicate with Python backend
 const startServer = callable<[port: number], { status: string; message: string; url?: string; ip_address?: string; port?: number }>("start_server");
 const stopServer = callable<[], { status: string; message: string }>("stop_server");
-const getServerStatus = callable<[], { running: boolean; port: number; host: string; ip_address?: string }>("get_server_status");
+const getServerStatus = callable<[], { running: boolean; port: number; host: string; ip_address?: string; desired?: boolean; healthy?: boolean; last_error?: string; port_in_use?: boolean; thread_alive?: boolean }>("get_server_status");
 // const getIpAddressFromBackend = callable<[], { status: string; ip_address?: string; message?: string }>("get_ip_address");
 const getTextContent = callable<[], { status: string; content: string }>("get_text_content");
 const getPendingNotifications = callable<[], { status: string; notifications?: { title: string; body?: string; urgency?: string; timestamp?: number }[] }>("get_pending_notifications");
@@ -50,6 +50,17 @@ const setPreventSleepDuringTransfer = callable<[enabled: boolean], { status: str
 const setServerPort = callable<[port: number], { status: string; port?: number; message?: string }>("set_server_port");
 const getLanguagePreference = callable<[], { status: string; language?: string; message?: string }>("get_language_preference");
 const setLanguagePreference = callable<[language: string], { status: string; language?: string; message?: string }>("set_language_preference");
+// WeType (微信输入法) clipboard sync
+const getWetypeStatus = callable<[], WetypeSnapshot>("get_wetype_status");
+const setWetypeEnabled = callable<[enabled: boolean], WetypeSnapshot>("set_wetype_enabled");
+const wetypePair = callable<[code: string], { status: string; message?: string; code?: string }>("wetype_pair");
+const wetypeSyncNow = callable<[], { status: string; message?: string; changed?: boolean; version?: number }>("wetype_sync_now");
+const wetypeUnbind = callable<[uin: number], { status: string; message?: string }>("wetype_unbind");
+const wetypeRestart = callable<[], { status: string; message?: string }>("wetype_restart");
+const wetypeSelfCheck = callable<[], any>("wetype_self_check");
+const getWetypeLog = callable<[lines?: number], { status: string; lines?: string[]; message?: string }>("get_wetype_log");
+const setWetypeSettings = callable<[pollInterval: number | null, backend: string | null, deviceName: string | null], WetypeSnapshot>("set_wetype_settings");
+
 
 
 // =============================================================================
@@ -68,8 +79,8 @@ let serverIpGlobal = '';
 let serverPortGlobal = DEFAULT_PORT;
 let pluginReady = false;  // Set to true after initial status fetch
 
-const SETTINGS_ROUTE = "/decky-send-settings";
-const UI_SETTINGS_KEY = "decky_send_ui_settings";
+const SETTINGS_ROUTE = "/xclip-deck-settings";
+const UI_SETTINGS_KEY = "xclip_deck_ui_settings";
 const DEFAULT_UI_SETTINGS = {
   showQRCode: true,
   showUrlText: true,
@@ -112,7 +123,7 @@ const loadUiSettings = (): UiSettings => {
 
 const saveUiSettings = (settings: UiSettings) => {
   localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(settings));
-  window.dispatchEvent(new Event("decky-send-settings-updated"));
+  window.dispatchEvent(new Event("xclip-deck-settings-updated"));
 };
 
 // Background toast polling so notifications appear even when UI is closed.
@@ -206,6 +217,8 @@ interface ServerStatus {
 
 interface ServerStatusState extends ServerStatus {
   loading: boolean;
+  desired?: boolean;
+  last_error?: string;
 }
 
 interface TransferStatus {
@@ -257,6 +270,587 @@ function Content() {
   return <ContentBody />;
 }
 
+// =============================================================================
+// WeType (微信输入法) clipboard sync
+// =============================================================================
+
+type WetypeDevice = {
+  uin: number;
+  name: string;
+  platform?: number;
+  supports_file_transfer?: boolean;
+};
+
+type WetypePairing = {
+  state: string;
+  code?: string;
+  started_at?: number;
+  peer?: { uin?: number; name?: string } | null;
+  error?: string;
+};
+
+type WetypeSnapshot = {
+  status?: string;
+  message?: string;
+  available?: boolean;
+  enabled?: boolean;
+  daemon?: string;
+  paired?: boolean;
+  devices?: WetypeDevice[];
+  local?: { uin?: number; name?: string };
+  clipboard?: {
+    has_message?: boolean;
+    version?: number;
+    from_uin?: number;
+    expired?: boolean;
+  };
+  pairing?: WetypePairing;
+  last_sync_at?: number;
+  last_version?: number;
+  last_error?: string;
+  backend?: string;
+  backend_preference?: string;
+  poll_interval?: number;
+  device_name?: string;
+  binary_path?: string;
+};
+
+const formatSyncClock = (timestamp?: number) => {
+  if (!timestamp) return "";
+  try {
+    return new Date(timestamp * 1000).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_error) {
+    return "";
+  }
+};
+
+const WetypeStatusLine = ({ snapshot, t }: { snapshot: WetypeSnapshot; t: any }) => {
+  const unavailable = snapshot.available === false;
+  const enabled = Boolean(snapshot.enabled);
+  const daemon = snapshot.daemon || "stopped";
+  const devices = snapshot.devices || [];
+
+  if (unavailable) return <>{t("wetype.status.unavailable")}</>;
+  if (!enabled) return <>{t("wetype.status.disabled")}</>;
+  if (daemon === "starting") return <>{t("wetype.status.starting")}</>;
+  if (daemon === "running") {
+    return (
+      <>
+        {snapshot.paired
+          ? t("wetype.status.runningPaired", { count: devices.length })
+          : t("wetype.status.runningUnpaired")}
+      </>
+    );
+  }
+  return <>{t("wetype.status.error")}</>;
+};
+
+const WetypePanel = () => {
+  const { t } = useTranslation();
+  const [snapshot, setSnapshot] = useState<WetypeSnapshot>({});
+  const [pairCode, setPairCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [pairing, setPairing] = useState(false);
+  const mountedRef = useRef(true);
+
+  const applySnapshot = (next: WetypeSnapshot | null) => {
+    if (next && mountedRef.current) {
+      setSnapshot(next);
+    }
+  };
+
+  const refresh = async () => {
+    try {
+      const next = await getWetypeStatus();
+      applySnapshot(next);
+      return next;
+    } catch (error) {
+      console.error("Failed to load WeType status:", error);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let timer: number | null = null;
+
+    const tick = async () => {
+      if (!mountedRef.current) return;
+      if (document.visibilityState !== "hidden") {
+        await refresh();
+      }
+      if (mountedRef.current) {
+        timer = window.setTimeout(tick, document.visibilityState === "hidden" ? 15000 : 5000);
+      }
+    };
+
+    refresh();
+    timer = window.setTimeout(tick, 5000);
+
+    return () => {
+      mountedRef.current = false;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  const handleToggle = async (value: boolean) => {
+    setBusy(true);
+    try {
+      const next = await setWetypeEnabled(value);
+      applySnapshot(next);
+      if (next && next.status === "error") {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: next.message || t("wetype.status.error"),
+        });
+      }
+    } catch (error) {
+      console.error("Failed to toggle WeType sync:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const pollPairing = () => {
+    setPairing(true);
+    const deadline = Date.now() + 180000;
+    const step = async () => {
+      const next = await refresh();
+      if (!mountedRef.current) return;
+      const state = next?.pairing?.state || "idle";
+      if (state === "success") {
+        setPairing(false);
+        setPairCode("");
+        toaster.toast({
+          title: t("wetype.pairSuccessTitle"),
+          body: t("wetype.pairSuccessBody", {
+            name: next?.pairing?.peer?.name || t("wetype.pairUnknownDevice"),
+          }),
+        });
+        return;
+      }
+      if (state === "error" || Date.now() > deadline) {
+        setPairing(false);
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: next?.pairing?.error || t("wetype.pairTimeout"),
+        });
+        return;
+      }
+      window.setTimeout(step, 1500);
+    };
+    window.setTimeout(step, 1200);
+  };
+
+  const handlePair = async () => {
+    if (pairCode.length !== 6) {
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: t("wetype.pairInvalid"),
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await wetypePair(pairCode);
+      if (response.status === "error") {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: response.message || t("wetype.pairTimeout"),
+        });
+        return;
+      }
+      pollPairing();
+    } catch (error) {
+      console.error("WeType pairing failed:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleSync = async () => {
+    setBusy(true);
+    try {
+      const response = await wetypeSyncNow();
+      if (response.status === "success") {
+        toaster.toast({
+          title: t("wetype.syncTitle"),
+          body: response.changed
+            ? t("wetype.syncDone")
+            : t("wetype.syncNoChange"),
+        });
+      } else {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: response.message || t("wetype.syncFailed"),
+        });
+      }
+      await refresh();
+    } catch (error) {
+      console.error("WeType sync failed:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleUnbind = async (device: WetypeDevice) => {
+    setBusy(true);
+    try {
+      const response = await wetypeUnbind(device.uin);
+      if (response.status === "success") {
+        toaster.toast({
+          title: t("wetype.unbindTitle"),
+          body: t("wetype.unbindSuccess", { name: device.name }),
+        });
+      } else {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: response.message || t("wetype.unbindFailed"),
+        });
+      }
+      await refresh();
+    } catch (error) {
+      console.error("WeType unbind failed:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const available = snapshot.available !== false;
+  const enabled = Boolean(snapshot.enabled);
+  const devices = snapshot.devices || [];
+
+  return (
+    <PanelSection title={t("wetype.title")}>
+      <PanelSectionRow>
+        <ToggleField
+          label={t("wetype.enableLabel")}
+          description={<WetypeStatusLine snapshot={snapshot} t={t} />}
+          checked={enabled}
+          disabled={!available || busy}
+          onChange={handleToggle}
+        />
+      </PanelSectionRow>
+
+      {snapshot.last_error && (
+        <PanelSectionRow>
+          <div style={{ fontSize: "12px", color: "#e57373", lineHeight: 1.4, wordBreak: "break-word" }}>
+            {snapshot.last_error}
+          </div>
+        </PanelSectionRow>
+      )}
+
+      {available && enabled && !snapshot.paired && (
+        <>
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", color: "#9aa0a6", lineHeight: 1.4 }}>
+              {t("wetype.pairHint")}
+            </div>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <TextField
+              label={t("wetype.pairLabel")}
+              value={pairCode}
+              inputMode="numeric"
+              onChange={(event: { currentTarget: { value: string } }) =>
+                setPairCode(String(event.currentTarget.value || "").replace(/[^0-9]/g, "").slice(0, 6))
+              }
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={busy || pairing || pairCode.length !== 6}
+              onClick={handlePair}
+            >
+              {pairing ? t("wetype.pairing") : t("wetype.pairButton")}
+            </ButtonItem>
+          </PanelSectionRow>
+        </>
+      )}
+
+      {available && enabled && snapshot.paired && (
+        <>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={busy} onClick={handleSync}>
+              {busy ? t("wetype.syncing") : t("wetype.syncNow")}
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", color: "#9aa0a6" }}>
+              {snapshot.last_sync_at
+                ? t("wetype.lastSync", { time: formatSyncClock(snapshot.last_sync_at) })
+                : t("wetype.neverSynced")}
+            </div>
+          </PanelSectionRow>
+          {devices.map((device) => (
+            <PanelSectionRow key={device.uin}>
+              <ButtonItem
+                layout="below"
+                disabled={busy}
+                onClick={() => handleUnbind(device)}
+              >
+                {device.name + " · " + t("wetype.unbind")}
+              </ButtonItem>
+            </PanelSectionRow>
+          ))}
+        </>
+      )}
+    </PanelSection>
+  );
+};
+
+const WetypeSettingsTab = () => {
+  const { t } = useTranslation();
+  const [snapshot, setSnapshot] = useState<WetypeSnapshot>({});
+  const [pollInterval, setPollInterval] = useState<string>("90");
+  const [backend, setBackend] = useState<string>("auto");
+  const [deviceName, setDeviceName] = useState<string>("");
+  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [selfCheck, setSelfCheck] = useState<any>(null);
+  const [logLines, setLogLines] = useState<string[]>([]);
+
+  const applySnapshot = (next: WetypeSnapshot | null) => {
+    if (!next) return;
+    setSnapshot(next);
+    if (next.poll_interval !== undefined) setPollInterval(String(next.poll_interval));
+    if (next.backend_preference !== undefined) setBackend(next.backend_preference);
+    if (next.device_name !== undefined) setDeviceName(next.device_name);
+  };
+
+  const refresh = async () => {
+    try {
+      applySnapshot(await getWetypeStatus());
+    } catch (error) {
+      console.error("Failed to load WeType settings:", error);
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const handleToggle = async (value: boolean) => {
+    setBusy(true);
+    try {
+      applySnapshot(await setWetypeEnabled(value));
+    } catch (error) {
+      console.error("Failed to toggle WeType:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const next = await setWetypeSettings(Number(pollInterval), backend, deviceName);
+      applySnapshot(next);
+      if (next && next.status === "error") {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: next.message || t("wetype.toastSaveFailed"),
+        });
+      } else {
+        toaster.toast({
+          title: t("wetype.settings.save"),
+          body: t("wetype.toastSaved"),
+        });
+      }
+    } catch (error) {
+      console.error("Failed to save WeType settings:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSelfCheck = async () => {
+    setChecking(true);
+    try {
+      const report = await wetypeSelfCheck();
+      setSelfCheck(report);
+    } catch (error) {
+      console.error("WeType self check failed:", error);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleRestart = async () => {
+    setBusy(true);
+    try {
+      const response = await wetypeRestart();
+      if (response.status === "error") {
+        toaster.toast({
+          title: t("toasts.settingsFailedTitle"),
+          body: response.message || t("wetype.status.error"),
+        });
+      }
+      await refresh();
+    } catch (error) {
+      console.error("Failed to restart WeType:", error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLoadLog = async () => {
+    try {
+      const response = await getWetypeLog(60);
+      setLogLines(response.lines || []);
+    } catch (error) {
+      console.error("Failed to load WeType log:", error);
+    }
+  };
+
+  const pollOptions = ["30", "60", "90", "120", "180"].map((value) => ({
+    data: value,
+    label: t("wetype.settings.pollOption", { seconds: value }),
+  }));
+
+  const backendOptions = [
+    { data: "auto", label: t("wetype.settings.backendAuto") },
+    { data: "wayland", label: t("wetype.settings.backendWayland") },
+    { data: "x11", label: t("wetype.settings.backendX11") },
+  ];
+
+  return (
+    <>
+      <PanelSection title={t("wetype.title")}>
+        <PanelSectionRow>
+          <ToggleField
+            label={t("wetype.enableLabel")}
+            description={<WetypeStatusLine snapshot={snapshot} t={t} />}
+            checked={Boolean(snapshot.enabled)}
+            disabled={busy || snapshot.available === false}
+            onChange={handleToggle}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label={t("wetype.settings.pollLabel")} description={t("wetype.settings.pollDesc")}>
+            <Dropdown
+              rgOptions={pollOptions}
+              selectedOption={pollInterval}
+              onChange={(option: SingleDropdownOption) => setPollInterval(String(option.data))}
+            />
+          </Field>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label={t("wetype.settings.backendLabel")} description={t("wetype.settings.backendDesc")}>
+            <Dropdown
+              rgOptions={backendOptions}
+              selectedOption={backend}
+              onChange={(option: SingleDropdownOption) => setBackend(String(option.data))}
+            />
+          </Field>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <TextField
+            label={t("wetype.settings.deviceLabel")}
+            description={t("wetype.settings.deviceDesc")}
+            value={deviceName}
+            onChange={(event: { currentTarget: { value: string } }) =>
+              setDeviceName(String(event.currentTarget.value || ""))
+            }
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={saving} onClick={handleSave}>
+            {saving ? t("common.saving") : t("wetype.settings.save")}
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title={t("wetype.settings.advanced")}>
+        <PanelSectionRow>
+          <div style={{ fontSize: "12px", color: "#9aa0a6", lineHeight: 1.5 }}>
+            <div>{t("wetype.settings.backendActive", { backend: snapshot.backend || "-" })}</div>
+            <div>{t("wetype.settings.binaryPath", { path: snapshot.binary_path || "-" })}</div>
+            <div>{t("wetype.settings.pollActive", { seconds: String(snapshot.poll_interval || "-") })}</div>
+          </div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={checking} onClick={handleSelfCheck}>
+            {checking ? t("wetype.settings.checking") : t("wetype.settings.selfCheck")}
+          </ButtonItem>
+        </PanelSectionRow>
+        {selfCheck && (
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", color: "#c7d0da", lineHeight: 1.5, wordBreak: "break-word" }}>
+              {(selfCheck.warnings && selfCheck.warnings.length > 0
+                ? selfCheck.warnings
+                : [t("wetype.settings.selfCheckOk")]
+              ).map((warning: string, index: number) => (
+                <div key={index}>• {warning}</div>
+              ))}
+              <div>{t("wetype.settings.backendActive", { backend: selfCheck.backend || "-" })}</div>
+              <div>
+                wl-copy: {(selfCheck.tools && selfCheck.tools.wl_copy) || "-"} · xclip:{" "}
+                {(selfCheck.tools && selfCheck.tools.xclip) || "-"}
+              </div>
+            </div>
+          </PanelSectionRow>
+        )}
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={busy} onClick={handleRestart}>
+            {t("wetype.settings.restart")}
+          </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={handleLoadLog}>
+            {t("wetype.settings.log")}
+          </ButtonItem>
+        </PanelSectionRow>
+        {logLines.length > 0 && (
+          <PanelSectionRow>
+            <pre
+              style={{
+                margin: 0,
+                fontSize: "11px",
+                lineHeight: 1.4,
+                color: "#9aa0a6",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                maxHeight: "180px",
+                overflowY: "auto",
+              }}
+            >
+              {logLines.join("\n")}
+            </pre>
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+    </>
+  );
+};
+
 function ContentBody() {
   const { t } = useTranslation();
   // Initialize with cached global values - this prevents the "flash" effect
@@ -298,8 +892,8 @@ function ContentBody() {
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
   useEffect(() => {
     const handler = () => setUiSettings(loadUiSettings());
-    window.addEventListener("decky-send-settings-updated", handler);
-    return () => window.removeEventListener("decky-send-settings-updated", handler);
+    window.addEventListener("xclip-deck-settings-updated", handler);
+    return () => window.removeEventListener("xclip-deck-settings-updated", handler);
   }, []);
 
   useEffect(() => {
@@ -316,10 +910,10 @@ function ContentBody() {
     };
     loadAutoCopy();
     const handler = () => loadAutoCopy();
-    window.addEventListener("decky-send-auto-copy-updated", handler);
+    window.addEventListener("xclip-deck-auto-copy-updated", handler);
     return () => {
       active = false;
-      window.removeEventListener("decky-send-auto-copy-updated", handler);
+      window.removeEventListener("xclip-deck-auto-copy-updated", handler);
     };
   }, []);
   
@@ -680,7 +1274,9 @@ function ContentBody() {
             url: serverUrlGlobal,
             ip_address: ipAddress,
             port: status.port || DEFAULT_PORT,
-            loading: false
+            loading: false,
+            desired: Boolean(status.desired),
+            last_error: status.last_error || ""
           });
         } else {
           // Server not running
@@ -690,7 +1286,9 @@ function ContentBody() {
           setServerStatus((prev: ServerStatusState) => ({
             ...prev,
             running: false,
-            loading: false
+            loading: false,
+            desired: Boolean(status.desired),
+            last_error: status.last_error || ""
           }));
         }
         
@@ -724,14 +1322,14 @@ function ContentBody() {
         scheduleStatusPoll(0);
       }
     };
-    window.addEventListener("decky-send-port-updated", handlePortUpdate);
+    window.addEventListener("xclip-deck-port-updated", handlePortUpdate);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     scheduleStatusPoll(5000);
     
     return () => {
       disposed = true;
       clearStatusPollTimer();
-      window.removeEventListener("decky-send-port-updated", handlePortUpdate);
+      window.removeEventListener("xclip-deck-port-updated", handlePortUpdate);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []); // Empty dependency array - only run on mount
@@ -844,8 +1442,17 @@ function ContentBody() {
             onChange={handleServiceToggle}
           />
         </PanelSectionRow>
+        {!serverStatus.loading && serverStatus.last_error && (
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", color: "#e57373", lineHeight: 1.4, wordBreak: "break-word" }}>
+              {serverStatus.last_error}
+            </div>
+          </PanelSectionRow>
+        )}
       </PanelSection>
       
+      <WetypePanel />
+
       {/* QR Code Section */}
       {serverStatus.running && serverStatus.url && (uiSettings.showQRCode || uiSettings.showUrlText) && (
         <PanelSection title={t("access.title")}>
@@ -1059,7 +1666,7 @@ const SettingsPage = () => {
   useEffect(() => {
     const classMap = gamepadTabbedPageClasses as Record<string, string> | undefined;
     if (!classMap) return;
-    const styleId = "decky-send-tabs-no-jitter";
+    const styleId = "xclip-deck-tabs-no-jitter";
     if (document.getElementById(styleId)) return;
     const style = document.createElement("style");
     style.id = styleId;
@@ -1177,7 +1784,7 @@ const SettingsPage = () => {
       const response = await setAutoCopyText(value);
       if (response.status === "success") {
         setAutoCopyEnabled(Boolean(response.enabled));
-        window.dispatchEvent(new Event("decky-send-auto-copy-updated"));
+        window.dispatchEvent(new Event("xclip-deck-auto-copy-updated"));
         return;
       }
       toaster.toast({
@@ -1285,7 +1892,7 @@ const SettingsPage = () => {
       if (response.status === "success") {
         const nextPort = String(response.port ?? parsed);
         setPortInput(nextPort);
-        window.dispatchEvent(new Event("decky-send-port-updated"));
+        window.dispatchEvent(new Event("xclip-deck-port-updated"));
         toaster.toast({
           title: t("toasts.portUpdatedTitle"),
           body: t("toasts.portUpdatedBody", { port: nextPort })
@@ -1437,6 +2044,11 @@ const SettingsPage = () => {
       )
     },
     {
+      id: "wetype",
+      title: t("wetype.title"),
+      content: <WetypeSettingsTab />
+    },
+    {
       id: "port",
       title: t("portSettings.title"),
       content: (
@@ -1492,7 +2104,7 @@ const SettingsPage = () => {
 };
 
 export default definePlugin(() => {
-  console.log("decky-send plugin initializing");
+  console.log("xclip-deck plugin initializing");
   startToastPolling();
   routerHook.addRoute(SETTINGS_ROUTE, SettingsPage);
 
@@ -1543,7 +2155,7 @@ export default definePlugin(() => {
 
   return {
     // The name shown in various decky menus
-    name: "Friendeck",
+    name: "XClip Deck",
     // The content of your plugin's menu
     content: <Content />,
     alwaysRender: true,
@@ -1551,7 +2163,7 @@ export default definePlugin(() => {
     icon: <FaUpload />,
     // The function triggered when your plugin unloads
     onDismount() {
-      console.log("Unloading decky-send plugin");
+      console.log("Unloading xclip-deck plugin");
       stopToastPolling();
       routerHook.removeRoute(SETTINGS_ROUTE);
     }

@@ -1,2 +1,2 @@
-# Dependencies for decky-send Steam integration
+# Dependencies for xclip-deck Steam integration
 vdf>=3.4

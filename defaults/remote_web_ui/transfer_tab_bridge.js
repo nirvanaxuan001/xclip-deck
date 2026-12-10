@@ -107,7 +107,7 @@
     const frame = document.createElement("iframe");
     frame.id = IFRAME_ID;
     frame.src = "/transfer";
-    frame.title = "Friendeck Transfer Tab";
+    frame.title = "XClip Deck Transfer Tab";
     frame.style.display = "block";
     frame.style.width = "100%";
     frame.style.height = "100%";

@@ -1,4 +1,4 @@
-# file_operations.py - File system operations for decky-send
+# file_operations.py - File system operations for xclip-deck
 #
 # This module provides file system CRUD operations including:
 # - Directory listing
@@ -947,14 +947,14 @@ async def clear_text_content(plugin) -> dict:
     """Clear the text content from the file
     
     Args:
-        plugin: Plugin instance to access text_file_path and decky_send_dir
+        plugin: Plugin instance to access text_file_path and data_dir
         
     Returns:
         dict with status and message
     """
     try:
-        # Ensure decky-send directory exists
-        os.makedirs(plugin.decky_send_dir, exist_ok=True)
+        # Ensure the data directory exists
+        os.makedirs(plugin.data_dir, exist_ok=True)
         
         # Write empty content to file
         with open(plugin.text_file_path, 'w', encoding='utf-8') as f:

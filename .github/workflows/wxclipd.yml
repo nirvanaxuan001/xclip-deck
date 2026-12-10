@@ -1,0 +1,56 @@
+name: Build wxclipd
+
+# Builds the WeType clipboard daemon that ships in <plugin>/bin/wxclipd.
+# See wetype/VENDOR.md for the pinned upstream revision and licenses.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/wxclipd.yml"
+      - "tools/build_wxclipd.sh"
+      - "wetype/**"
+
+env:
+  WXCLIPD_REF: d6160d52900bde407ebc457cec525271c668442d
+
+jobs:
+  build:
+    name: Build wxclipd (x86_64)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch pinned upstream
+        run: |
+          git clone https://github.com/YuleBest/wetype-clipboard-sync-linux.git "$RUNNER_TEMP/wetype"
+          cd "$RUNNER_TEMP/wetype"
+          git checkout "$WXCLIPD_REF"
+          git log -1 --format='upstream %H %ci %s'
+
+      - name: Build release binary
+        run: |
+          cd "$RUNNER_TEMP/wetype"
+          cargo build --release --manifest-path wxclipd/Cargo.toml -j 3
+          cp wxclipd/target/release/wxclipd "$RUNNER_TEMP/wxclipd"
+          strip "$RUNNER_TEMP/wxclipd"
+          file "$RUNNER_TEMP/wxclipd"
+          sha256sum "$RUNNER_TEMP/wxclipd" | tee "$RUNNER_TEMP/wxclipd.sha256"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wxclipd-linux-x86_64
+          path: |
+            ${{ runner.temp }}/wxclipd
+            ${{ runner.temp }}/wxclipd.sha256
+          if-no-files-found: error

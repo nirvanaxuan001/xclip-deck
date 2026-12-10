@@ -1,4 +1,4 @@
-# py_modules - decky-send modular components
+# py_modules - xclip-deck modular components
 #
 # NOTE: This __init__.py file is NOT used in the Decky plugin environment.
 # 
@@ -15,4 +15,6 @@
 #   file_operations - File system CRUD operations
 #   html_templates  - HTML templates and HTTP handlers
 #   server_manager  - Server lifecycle management
+#   server_lifecycle - HTTP server supervision (socket ownership, health, watchdog)
+#   wetype_sync     - 微信输入法 (WeType) clipboard sync daemon supervision
 

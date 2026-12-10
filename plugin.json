@@ -1,11 +1,11 @@
 {
-  "name": "Friendeck",
-  "author": "Panyiwei",
+  "name": "XClip Deck",
+  "author": "nirvanaxuan001",
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["file-transfer", "network", "utility"],
-    "description": "通过局域网在设备间传输文件到 Steam Deck",
+    "tags": ["file-transfer", "clipboard", "network", "utility"],
+    "description": "在 Steam Deck 上传文件、同步微信输入法剪贴板",
     "image": ""
   }
 }

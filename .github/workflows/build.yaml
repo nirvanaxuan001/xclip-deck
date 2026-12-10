@@ -7,7 +7,26 @@ on:
 permissions:
   contents: write
 
+env:
+  WXCLIPD_REF: d6160d52900bde407ebc457cec525271c668442d
+
 jobs:
+  python_tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install aiohttp
+
+      - name: Run lifecycle / WeType / route tests
+        run: python -m unittest discover -s test -p 'test_[lw]*.py' -v
+
   build_plugin:
     name: Build Plugin
     runs-on: ubuntu-latest
@@ -18,6 +37,33 @@ jobs:
         with:
           submodules: true
 
+      # ---------------------------------------------------------------------
+      # WeType clipboard daemon (see wetype/VENDOR.md)
+      # ---------------------------------------------------------------------
+      - name: Install wxclipd build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build wxclipd (pinned upstream)
+        run: |
+          git clone https://github.com/YuleBest/wetype-clipboard-sync-linux.git "$RUNNER_TEMP/wetype"
+          cd "$RUNNER_TEMP/wetype"
+          git checkout "$WXCLIPD_REF"
+          cargo build --release --manifest-path wxclipd/Cargo.toml -j 3
+          mkdir -p "$GITHUB_WORKSPACE/bin"
+          cp wxclipd/target/release/wxclipd "$GITHUB_WORKSPACE/bin/wxclipd"
+          strip "$GITHUB_WORKSPACE/bin/wxclipd"
+          chmod 755 "$GITHUB_WORKSPACE/bin/wxclipd"
+          file "$GITHUB_WORKSPACE/bin/wxclipd"
+          (cd "$GITHUB_WORKSPACE/bin" && sha256sum wxclipd > wxclipd.sha256 && cat wxclipd.sha256)
+
+      # ---------------------------------------------------------------------
+      # Plugin bundle
+      # ---------------------------------------------------------------------
       - name: Download Decky CLI
         run: |
           mkdir -p cli
@@ -33,17 +79,19 @@ jobs:
       - name: Repack artifact
         run: |
           ZIP_FILE=$(ls /tmp/output/*.zip | head -1)
-    
+
           rm -rf /tmp/unpacked /tmp/repack
-          mkdir -p /tmp/unpacked /tmp/repack/decky-send
-    
+          mkdir -p /tmp/unpacked /tmp/repack/xclip-deck
+
           unzip -q "$ZIP_FILE" -d /tmp/unpacked
           SRC_DIR=$(find /tmp/unpacked -mindepth 1 -maxdepth 1 -type d | head -1)
-          cp -R "$SRC_DIR"/* /tmp/repack/decky-send
-          
+          cp -R "$SRC_DIR"/* /tmp/repack/xclip-deck
+
+          test -x /tmp/repack/xclip-deck/bin/wxclipd || (echo "bin/wxclipd missing from package" && exit 1)
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: decky-send
+          name: xclip-deck
           path: /tmp/repack/
           if-no-files-found: error

@@ -1,4 +1,4 @@
-# server_manager.py - Server management functions for decky-send
+# server_manager.py - Server management functions for xclip-deck
 #
 # This module provides server lifecycle management including:
 # - File manager server start/stop
@@ -21,6 +21,7 @@ import config
 import utils
 import file_operations
 import html_templates
+import server_lifecycle
 
 # =============================================================================
 # Runtime Power Mode Helpers
@@ -236,6 +237,11 @@ def _monitor_switch_file(plugin):
         config.logger.info("Switch file monitor thread started")
         stop_event = plugin.monitor_stop_event
         last_modified = os.path.getmtime(plugin.switch_file_path) if os.path.exists(plugin.switch_file_path) else 0
+        try:
+            with open(plugin.switch_file_path, 'r') as switch_seed:
+                last_value = switch_seed.read().strip()
+        except Exception:
+            last_value = ''
         _ensure_power_state(plugin)
         
         # Create a single event loop for this thread and reuse it
@@ -264,37 +270,24 @@ def _monitor_switch_file(plugin):
                             # Read the new value
                             with open(plugin.switch_file_path, 'r') as f:
                                 switch_value = f.read().strip()
+
+                            if switch_value == last_value:
+                                # Our own write (start/stop persist intent) must not
+                                # re-trigger the monitor, otherwise it loops forever.
+                                continue
+                            last_value = switch_value
                             
                             config.logger.info(f"Switch file changed to: {switch_value}")
                             
                             # Use the monitor thread's event loop for async operations
                             if switch_value == '1':
-                                # Check if server is already running correctly
-                                port_in_use = utils.is_port_in_use(plugin.server_port)
-                                
-                                if port_in_use and plugin.server_running:
-                                    # Server is already running correctly, no action needed
-                                    config.logger.info("Switch is 1, server already running - no action needed")
-                                    plugin.last_external_activity_ts = time.time()
-                                    _set_power_mode(plugin, _POWER_MODE_NORMAL, "switch_monitor:explicit_start")
-                                elif port_in_use and not plugin.server_running:
-                                    # Port in use but we don't know about it - just update state
-                                    config.logger.info("Switch is 1, port in use - updating state only")
-                                    plugin.server_running = True
-                                    plugin.last_external_activity_ts = time.time()
-                                    _set_power_mode(plugin, _POWER_MODE_NORMAL, "switch_monitor:explicit_start")
-                                elif not port_in_use:
-                                    # Server is not running, start it
-                                    config.logger.info("Switch is 1, server not running - starting server")
-                                    monitor_loop.run_until_complete(start_server(plugin, plugin.server_port))
-                                
+                                plugin.server_desired = True
+                                monitor_loop.run_until_complete(
+                                    start_server(plugin, plugin.server_port)
+                                )
                             elif switch_value == '0':
-                                # Force stop server
-                                config.logger.info("Switch file is 0, forcing server to stop")
-                                
-                                # Stop server if running
-                                if plugin.server_running or utils.is_port_in_use(plugin.server_port):
-                                    monitor_loop.run_until_complete(stop_server(plugin))
+                                plugin.server_desired = False
+                                monitor_loop.run_until_complete(stop_server(plugin))
                             
                 except Exception as e:
                     config.logger.error(f"Error in switch file monitor: {e}")
@@ -332,92 +325,8 @@ def _monitor_switch_file(plugin):
 # =============================================================================
 
 def _watchdog_monitor(plugin):
-    """Monitor service health and correct inconsistent states
-    
-    This watchdog thread periodically checks if the actual service state
-    matches the expected state (plugin.server_running) and corrects any inconsistencies.
-    
-    Args:
-        plugin: Plugin instance containing server state
-    """
-    # Create stop event for watchdog thread
-    plugin.watchdog_stop_event = threading.Event()
-    
-    def watchdog_thread_func():
-        config.logger.info("Watchdog health monitor thread started")
-        stop_event = plugin.watchdog_stop_event
-        _ensure_power_state(plugin)
-        
-        # Track last correction time to avoid too frequent corrections
-        last_main_correction_time = 0
-        correction_cooldown = 60  # seconds between corrections for same issue
-        
-        while not stop_event.is_set():
-            try:
-                current_time = time.time()
-                
-                # Check main server health
-                main_port_in_use = utils.is_port_in_use(plugin.server_port)
-                
-                if plugin.server_running and not main_port_in_use:
-                    # State inconsistency: we think server is running but port is not in use
-                    if current_time - last_main_correction_time > correction_cooldown:
-                        config.logger.warning(
-                            f"Watchdog: Main server state inconsistency detected - "
-                            f"server_running={plugin.server_running} but port {plugin.server_port} not in use"
-                        )
-                        # Correct the state
-                        plugin.server_running = False
-                        last_main_correction_time = current_time
-                        
-                        # Update switch file to reflect actual state
-                        try:
-                            with open(plugin.switch_file_path, 'w') as f:
-                                f.write('0')
-                            config.logger.info("Watchdog: Updated switch file to 0 due to main server not running")
-                        except Exception as e:
-                            config.logger.error(f"Watchdog: Failed to update switch file: {e}")
-                
-                elif not plugin.server_running and main_port_in_use:
-                    # State inconsistency: server is running but we don't know about it
-                    if current_time - last_main_correction_time > correction_cooldown:
-                        config.logger.info(
-                            f"Watchdog: Main server running externally - "
-                            f"server_running={plugin.server_running} but port {plugin.server_port} is in use"
-                        )
-                        # Correct the state
-                        plugin.server_running = True
-                        last_main_correction_time = current_time
-                        
-                        # Update switch file to reflect actual state
-                        try:
-                            with open(plugin.switch_file_path, 'w') as f:
-                                f.write('1')
-                            config.logger.info("Watchdog: Updated switch file to 1 due to main server running")
-                        except Exception as e:
-                            config.logger.error(f"Watchdog: Failed to update switch file: {e}")
-                
-            except Exception as e:
-                config.logger.error(f"Watchdog: Error during health check: {e}")
-
-            try:
-                _evaluate_power_mode(plugin, source="watchdog")
-            except Exception as power_error:
-                config.logger.warning(f"Watchdog power-mode evaluation failed: {power_error}")
-            
-            # Wait until next check or exit immediately when stop is requested.
-            if stop_event.wait(_get_watchdog_interval(plugin)):
-                break
-        
-        config.logger.info("Watchdog health monitor thread stopped cleanly")
-    
-    # Start the watchdog thread
-    plugin.watchdog_thread = threading.Thread(
-        target=watchdog_thread_func, 
-        daemon=True, 
-        name="watchdog_health_monitor"
-    )
-    plugin.watchdog_thread.start()
+    """Start the bounded self-healing watchdog (implementation in server_lifecycle)."""
+    server_lifecycle.start_watchdog(plugin)
 
 
 def stop_watchdog(plugin):
@@ -449,415 +358,33 @@ start_watchdog = _watchdog_monitor
 # =============================================================================
 
 async def start_server_async(plugin):
-    """Start the HTTP server asynchronously
-    
-    Args:
-        plugin: Plugin instance containing server state
-    """
-    try:
-        # Clean up any existing resources if server was not properly stopped
-        if plugin.runner:
-            try:
-                await plugin.runner.cleanup()
-            except Exception:
-                pass  # Ignore errors during cleanup
-            plugin.runner = None
-            plugin.site = None
-        
-        # Create aiohttp application with CORS middleware
-        # Allow very large uploads (default is 1MB in aiohttp)
-        plugin.app = web.Application(
-            middlewares=[cors_middleware],
-            client_max_size=1024 ** 4  # 1 TB limit for large file transfers
-        )
-        plugin.app["plugin_state"] = plugin
-        _ensure_power_state(plugin)
-        
-        # Setup main server routes
-        setup_main_server_routes(plugin.app, plugin)
-        
-        # Create runner and start server
-        plugin.runner = web.AppRunner(plugin.app)
-        await plugin.runner.setup()
-        plugin.site = web.TCPSite(plugin.runner, plugin.server_host, plugin.server_port)
-        await plugin.site.start()
-        
-        config.logger.info(f"HTTP server started on {plugin.server_host}:{plugin.server_port}")
-        plugin.server_running = True
-        plugin.last_external_activity_ts = time.time()
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server_async")
-        
-    except Exception as e:
-        config.logger.error(f"Failed to start server: {e}")
-        plugin.server_running = False
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server_async_failed")
-        # Clean up resources if startup failed
-        if plugin.runner:
-            try:
-                await plugin.runner.cleanup()
-            except Exception:
-                pass
-            plugin.runner = None
-            plugin.site = None
+    """Create the app and bind the listening socket on the server loop."""
+    return await server_lifecycle.start_server_async(plugin)
 
 
 async def _wait_for_stop_event(stop_event):
-    """Block without polling until a stop event is set."""
-    await asyncio.to_thread(stop_event.wait)
+    """Deprecated shim: kept for backwards compatibility."""
+    return await server_lifecycle._wait_for_stop_event(stop_event)
 
 
 def start_server_thread(plugin):
-    """Start the server in a separate thread with graceful shutdown support
-    
-    Args:
-        plugin: Plugin instance containing server state
-    """
-    # Create stop event for this thread
-    plugin.server_stop_event = threading.Event()
-    stop_event = plugin.server_stop_event  # Local reference to avoid race condition
-    
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    plugin.server_loop = loop  # Store loop reference for later cleanup
-    
-    try:
-        loop.run_until_complete(start_server_async(plugin))
-        
-        # Block until stop is requested without wakeups from periodic sleep loops.
-        if stop_event and not stop_event.is_set():
-            loop.run_until_complete(_wait_for_stop_event(stop_event))
-    except Exception as e:
-        config.logger.error(f"Server thread error: {e}")
-    finally:
-        # Clean up the loop properly
-        try:
-            pending = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
-            if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        except Exception as e:
-            config.logger.error(f"Error cancelling server tasks: {e}")
-        finally:
-            loop.close()
-            plugin.server_loop = None
-            config.logger.info("Server thread stopped cleanly")
+    """Run the HTTP server loop in its own thread (teardown owned by that loop)."""
+    server_lifecycle.start_server_thread(plugin)
 
 
 async def start_server(plugin, port=config.DEFAULT_SERVER_PORT):
-    """Start HTTP server
-    
-    Args:
-        plugin: Plugin instance containing server state
-        port: Port number to start server on
-        
-    Returns:
-        dict: Status response with server URL and connection info
-    """
-    # Check if server is already running by trying to connect to the port
-    if utils.is_port_in_use(port):
-        # Server is already running
-        config.logger.info(f"Server is already running on port {port}")
-        plugin.server_running = True
-        plugin.server_port = port
-        plugin.last_external_activity_ts = time.time()
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server:already_running")
-        
-        # Update switch file
-        try:
-            with open(plugin.switch_file_path, 'w') as f:
-                f.write('1')
-            config.logger.info("Updated switch file to 1")
-        except Exception as e:
-            config.logger.error(f"Failed to update switch file: {e}")
-        await save_settings(plugin)
-        
-        # Return success with current server info
-        ip_address = utils.get_ip_address()
-        url = f"http://{ip_address}:{port}"
-        return {
-            "status": "success",
-            "message": "服务器已在运行",
-            "ip_address": ip_address,
-            "port": port,
-            "url": url
-        }
-    
-    try:
-        plugin.server_port = port
-        
-        # Clean up any existing resources first to ensure a fresh start
-        config.logger.info("Cleaning up existing resources before starting server")
-        plugin.site = None
-        plugin.runner = None
-        plugin.app = None
-        plugin.server_thread = None
-        plugin.server_running = False
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server:init")
-        
-        # Start server in a new thread
-        config.logger.info(f"Starting server thread on port {port}")
-        plugin.server_thread = threading.Thread(
-            target=start_server_thread,
-            args=(plugin,),
-            daemon=True
-        )
-        plugin.server_thread.start()
-        
-        # Wait for server to start and check if port is open
-        max_wait_time = config.SERVER_STARTUP_TIMEOUT
-        wait_interval = 0.5  # Check every 500ms
-        elapsed_time = 0
-        
-        while elapsed_time < max_wait_time:
-            await asyncio.sleep(wait_interval)
-            elapsed_time += wait_interval
-            
-            if utils.is_port_in_use(port):
-                config.logger.info(f"Server started successfully on port {port} after {elapsed_time} seconds")
-                break
-        
-        # Check if server is actually running by testing the port
-        if utils.is_port_in_use(port):
-            # Server is running, update status
-            plugin.server_running = True
-            plugin.last_external_activity_ts = time.time()
-            _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server:started")
-            
-            # Get IP address
-            ip_address = utils.get_ip_address()
-            url = f"http://{ip_address}:{port}"
-            
-            # Update switch file
-            try:
-                with open(plugin.switch_file_path, 'w') as f:
-                    f.write('1')
-                config.logger.info("Updated switch file to 1")
-            except Exception as e:
-                config.logger.error(f"Failed to update switch file: {e}")
-            
-            # Save settings
-            await save_settings(plugin)
-            
-            config.logger.info(f"Server started successfully at {url}")
-            return {
-                "status": "success",
-                "message": "服务器已启动",
-                "ip_address": ip_address,
-                "port": port,
-                "url": url
-            }
-        else:
-            # Ensure all resources are cleaned up if start fails
-            config.logger.error(f"Server start failed: port {port} is not open after {max_wait_time} seconds")
-            plugin.server_thread = None
-            plugin.server_running = False
-            plugin.last_external_activity_ts = 0.0
-            _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server:failed")
-            plugin.site = None
-            plugin.runner = None
-            plugin.app = None
-            # Ensure switch file is set to 0 on failure
-            try:
-                with open(plugin.switch_file_path, 'w') as f:
-                    f.write('0')
-                config.logger.info("Updated switch file to 0 after failed start")
-            except Exception as e:
-                config.logger.error(f"Failed to update switch file after failed start: {e}")
-            await save_settings(plugin)
-            return {"status": "error", "message": "服务器启动失败"}
-            
-    except Exception as e:
-        config.logger.error(f"Failed to start server: {e}")
-        # Ensure all resources are cleaned up if exception occurs
-        plugin.server_thread = None
-        plugin.server_running = False
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "start_server:exception")
-        plugin.site = None
-        plugin.runner = None
-        plugin.app = None
-        # Ensure switch file is set to 0 on exception
-        try:
-            with open(plugin.switch_file_path, 'w') as f:
-                f.write('0')
-            config.logger.info("Updated switch file to 0 after exception")
-        except Exception as switch_error:
-            config.logger.error(f"Failed to update switch file after exception: {switch_error}")
-        await save_settings(plugin)
-        return {"status": "error", "message": str(e)}
+    """Start the HTTP server (health-checked, idempotent, race-free)."""
+    return await server_lifecycle.start_server(plugin, port)
 
 
 async def stop_server(plugin):
-    """Stop HTTP server with proper thread cleanup
-    
-    Args:
-        plugin: Plugin instance containing server state
-        
-    Returns:
-        dict: Status response with success message
-    """
-    # Check if server is actually running by verifying runner exists or server_running is True
-    if not plugin.server_running and not plugin.runner and not plugin.server_thread:
-        config.logger.info("Server is already stopped")
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "stop_server:already_stopped")
-        return {"status": "success", "message": "服务器已停止"}
-    
-    try:
-        config.logger.info("Stopping server...")
-        
-        # Signal the server thread to stop
-        if plugin.server_stop_event:
-            plugin.server_stop_event.set()
-        
-        # Stop the server if runner exists
-        if plugin.runner:
-            config.logger.info("Cleaning up server runner")
-            try:
-                await plugin.runner.cleanup()
-            except Exception as e:
-                config.logger.error(f"Error cleaning up runner: {e}")
-        
-        # Wait for server thread to finish with timeout
-        if plugin.server_thread and plugin.server_thread.is_alive():
-            config.logger.info("Waiting for server thread to stop...")
-            plugin.server_thread.join(timeout=config.THREAD_SHUTDOWN_TIMEOUT)
-            if plugin.server_thread.is_alive():
-                config.logger.warning("Server thread did not stop in time")
-        
-        # Clean up all references regardless of runner status
-        config.logger.info("Cleaning up server resources")
-        plugin.site = None
-        plugin.runner = None
-        plugin.app = None
-        plugin.server_thread = None
-        plugin.server_stop_event = None
-        
-        # Update server running status
-        plugin.server_running = False
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "stop_server:completed")
-        
-        # Wait for port to be released
-        await utils.wait_for_port_release(plugin.server_port, timeout=config.PORT_RELEASE_TIMEOUT)
-        
-        # Update switch file
-        try:
-            with open(plugin.switch_file_path, 'w') as f:
-                f.write('0')
-            config.logger.info("Updated switch file to 0")
-        except Exception as e:
-            config.logger.error(f"Failed to update switch file: {e}")
-        
-        # Save settings
-        await save_settings(plugin)
-        
-        config.logger.info("Server stopped successfully")
-        
-        return {
-            "status": "success",
-            "message": "服务器已停止"
-        }
-        
-    except Exception as e:
-        config.logger.error(f"Failed to stop server: {e}")
-        # Ensure all resources are cleaned up even if there's an error
-        plugin.server_running = False
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "stop_server:error_cleanup")
-        plugin.server_thread = None
-        plugin.server_stop_event = None
-        plugin.site = None
-        plugin.runner = None
-        plugin.app = None
-        
-        # Update switch file even if there's an error
-        try:
-            with open(plugin.switch_file_path, 'w') as f:
-                f.write('0')
-            config.logger.info("Updated switch file to 0 during error")
-        except Exception as switch_error:
-            config.logger.error(f"Failed to update switch file during error handling: {switch_error}")
-        
-        await save_settings(plugin)
-        config.logger.info("Server resources cleaned up after error")
-        return {
-            "status": "success", 
-            "message": "服务器已停止" 
-        }  # Return success even if there was an error, since we've cleaned up all resources
+    """Stop the HTTP server and report whether the port was really released."""
+    return await server_lifecycle.stop_server(plugin)
 
 
 async def get_server_status(plugin):
-    """Get current server status, checking actual resources
-    
-    Args:
-        plugin: Plugin instance containing server state
-        
-    Returns:
-        dict: Server status including running state, port, host, IP address
-    """
-    _ensure_power_state(plugin)
-
-    # Reconcile runtime status from actual resources so external control actions
-    # (e.g. web/Flutter stop) stay consistent with the Decky UI toggle.
-    port_in_use = utils.is_port_in_use(plugin.server_port)
-    thread_alive = bool(plugin.server_thread and plugin.server_thread.is_alive())
-    runner_alive = bool(plugin.runner is not None)
-    service_healthy = bool(
-        port_in_use and utils.is_service_healthy(plugin.server_port, endpoint='/', timeout=0.8)
-    )
-    # Treat "running" as a healthy HTTP service (or a short transitional state
-    # where the server thread is still alive and owns the port).
-    actual_running = bool(service_healthy or (thread_alive and port_in_use))
-
-    # Clear obviously stale runtime handles that can keep UI toggles "stuck on".
-    if not actual_running:
-        if not thread_alive:
-            plugin.server_thread = None
-            plugin.server_stop_event = None
-        if runner_alive and not service_healthy:
-            plugin.runner = None
-            plugin.site = None
-            plugin.app = None
-
-    if plugin.server_running != actual_running:
-        plugin.server_running = actual_running
-        await save_settings(plugin)
-        try:
-            with open(plugin.switch_file_path, 'w') as f:
-                f.write('1' if actual_running else '0')
-            config.logger.info(
-                "Updated switch file to %s from get_server_status",
-                '1' if actual_running else '0'
-            )
-        except Exception as e:
-            config.logger.error(f"Failed to update switch file: {e}")
-
-    if actual_running:
-        _evaluate_power_mode(plugin, source="status")
-    else:
-        plugin.last_external_activity_ts = 0.0
-        _set_power_mode(plugin, _POWER_MODE_NORMAL, "status:service_not_running")
-
-    last_external_activity_ts = float(getattr(plugin, "last_external_activity_ts", 0.0) or 0.0)
-    if last_external_activity_ts > 0:
-        external_idle_seconds = max(0, int(time.time() - last_external_activity_ts))
-    else:
-        external_idle_seconds = 0
-    
-    return {
-        "running": actual_running,
-        "port": plugin.server_port,
-        "host": plugin.server_host,
-        "ip_address": utils.get_ip_address(),
-        "power_mode": _normalize_power_mode(getattr(plugin, "server_power_mode", _POWER_MODE_NORMAL)),
-        "external_idle_seconds": external_idle_seconds,
-        "last_external_activity_ts": last_external_activity_ts,
-        "deep_idle_threshold_seconds": int(float(getattr(config, "DEEP_IDLE_IDLE_SECONDS", 300.0))),
-    }
+    """Read-only status snapshot (never mutates handles or the switch file)."""
+    return await server_lifecycle.get_server_status(plugin)
 
 
 # =============================================================================
@@ -880,7 +407,7 @@ def _get_settings_store(plugin):
 def _get_settings_backup_path(plugin):
     settings_dir = getattr(decky, "DECKY_PLUGIN_SETTINGS_DIR", None)
     if not settings_dir:
-        settings_dir = getattr(plugin, "decky_send_dir", config.DECKY_SEND_DIR)
+        settings_dir = getattr(plugin, "data_dir", config.DATA_DIR)
     return os.path.join(settings_dir, "settings.json")
 
 
@@ -969,6 +496,21 @@ async def load_settings(plugin):
         )
         plugin.language_preference = settings.get(plugin.SETTING_LANGUAGE, "auto")
 
+        # WeType clipboard sync settings
+        plugin.wetype_enabled = bool(settings.get(config.SETTING_WETYPE_ENABLED, False))
+        try:
+            plugin.wetype_poll_interval = int(
+                settings.get(config.SETTING_WETYPE_POLL_INTERVAL, 90)
+            )
+        except Exception:
+            plugin.wetype_poll_interval = 90
+        plugin.wetype_clipboard_backend = str(
+            settings.get(config.SETTING_WETYPE_BACKEND, "auto") or "auto"
+        )
+        plugin.wetype_device_name = str(
+            settings.get(config.SETTING_WETYPE_DEVICE_NAME, "Steam Deck") or "Steam Deck"
+        )
+
         # Ensure downloads directory exists
         try:
             os.makedirs(plugin.downloads_dir, exist_ok=True)
@@ -984,6 +526,13 @@ async def load_settings(plugin):
             plugin.prompt_upload_path_enabled,
             plugin.prevent_sleep_during_transfer_enabled,
             plugin.language_preference,
+        )
+        config.logger.info(
+            "Loaded weType settings: enabled=%s, poll_interval=%s, backend=%s, device_name=%s",
+            plugin.wetype_enabled,
+            plugin.wetype_poll_interval,
+            plugin.wetype_clipboard_backend,
+            plugin.wetype_device_name,
         )
         _ensure_power_state(plugin)
         
@@ -1007,6 +556,16 @@ async def save_settings(plugin):
             plugin.prevent_sleep_during_transfer_enabled
         ),
         plugin.SETTING_LANGUAGE: getattr(plugin, "language_preference", "auto"),
+        config.SETTING_WETYPE_ENABLED: bool(getattr(plugin, "wetype_enabled", False)),
+        config.SETTING_WETYPE_POLL_INTERVAL: int(
+            getattr(plugin, "wetype_poll_interval", 90) or 90
+        ),
+        config.SETTING_WETYPE_BACKEND: str(
+            getattr(plugin, "wetype_clipboard_backend", "auto") or "auto"
+        ),
+        config.SETTING_WETYPE_DEVICE_NAME: str(
+            getattr(plugin, "wetype_device_name", "Steam Deck") or "Steam Deck"
+        ),
     }
 
     persisted = False
@@ -1123,6 +682,13 @@ def setup_main_server_routes(app, plugin):
     app.router.add_post('/api/system/terminal/stop', lambda request: html_templates.handle_terminal_stop(request, plugin))
     app.router.add_get('/api/media/list', file_operations.get_media_list)
     app.router.add_get('/api/media/preview', file_operations.get_media_preview)
+    app.router.add_get('/api/health', lambda request: html_templates.handle_health(request, plugin))
+
+    # WeType (微信输入法) clipboard sync: standalone page + JSON API.
+    # Both are registered before the catch-all route below.
+    app.router.add_get('/wetype', lambda request: html_templates.handle_wetype_page(request, plugin))
+    app.router.add_get('/api/wetype/{action}', lambda request: html_templates.handle_wetype_api(request, plugin))
+    app.router.add_post('/api/wetype/{action}', lambda request: html_templates.handle_wetype_api(request, plugin))
     app.router.add_get('/api/settings/language', lambda request: html_templates.handle_language_settings(request, plugin))
 
     # Flutter Web static assets + SPA fallback for non-API paths.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Install dependencies for decky-send Steam integration
+Install dependencies for xclip-deck Steam integration
 """
 
 import subprocess
@@ -18,7 +18,7 @@ def install_package(package_name):
         return False
 
 def main():
-    print("Installing dependencies for decky-send Steam integration...")
+    print("Installing dependencies for xclip-deck Steam integration...")
     
     # List of required packages
     required_packages = [

@@ -1,4 +1,4 @@
-# utils.py - Utility functions for decky-send
+# utils.py - Utility functions for xclip-deck
 #
 # This module provides stateless utility functions including:
 # - IP address detection
@@ -277,7 +277,7 @@ def send_system_notification(title: str, body: str, duration: float = 5.0) -> bo
         timeout_ms = str(int(max(duration, 0) * 1000))
         cmd = [
             notify_bin,
-            "--app-name", "Friendeck",
+            "--app-name", "XClip Deck",
             "--expire-time", timeout_ms,
             title,
             body,
@@ -386,7 +386,7 @@ def queue_notification(title: str, body: str, urgency: str = "normal") -> bool:
     Returns True if queued successfully, False otherwise.
     """
     try:
-        os.makedirs(config.DECKY_SEND_DIR, exist_ok=True)
+        os.makedirs(config.DATA_DIR, exist_ok=True)
         entry = {
             "title": title,
             "body": body,

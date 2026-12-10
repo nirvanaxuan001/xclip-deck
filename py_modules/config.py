@@ -1,4 +1,4 @@
-# config.py - Configuration constants and logger setup for decky-send
+# config.py - Configuration constants and logger setup for xclip-deck
 #
 # This module provides centralized configuration management including:
 # - Logger setup (similar to ToMoon style)
@@ -15,11 +15,11 @@ from pathlib import Path
 # =============================================================================
 
 def setup_logger():
-    """Setup and configure the logger for decky-send"""
+    """Setup and configure the logger for xclip-deck"""
     try:
         logging.basicConfig(
             level=logging.INFO,
-            filename="/tmp/decky-send.log",
+            filename="/tmp/xclip-deck.log",
             format="[%(asctime)s | %(filename)s:%(lineno)s:%(funcName)s] %(levelname)s: %(message)s",
             filemode="a",
             force=True,
@@ -31,7 +31,7 @@ def setup_logger():
             format="[%(asctime)s | %(filename)s:%(lineno)s:%(funcName)s] %(levelname)s: %(message)s",
             force=True,
         )
-    return logging.getLogger("decky-send")
+    return logging.getLogger("xclip-deck")
 
 # Global logger instance
 logger = setup_logger()
@@ -47,18 +47,18 @@ HOME_DIR = str(Path.home())
 # Downloads directory
 DOWNLOADS_DIR = str(Path.home() / "Downloads")
 
-# Decky-send data directory
+# Data directory
 SHARE_DIR = str(Path.home() / ".local" / "share")
-DECKY_SEND_DIR = os.path.join(SHARE_DIR, "Decky-send")
+DATA_DIR = os.path.join(SHARE_DIR, "xclip-deck")
 
 # Text file path (for text transfer feature)
-TEXT_FILE_PATH = os.path.join(DECKY_SEND_DIR, "Decky-sendtxt.txt")
+TEXT_FILE_PATH = os.path.join(DATA_DIR, "xclip-deck-text.txt")
 
 # Switch file path (for service control)
-SWITCH_FILE_PATH = os.path.join(DECKY_SEND_DIR, "decky-sendswitch.txt")
+SWITCH_FILE_PATH = os.path.join(DATA_DIR, "xclip-deck-switch.txt")
 
 # Toast queue file path (for background notifications)
-NOTIFICATION_QUEUE_PATH = os.path.join(DECKY_SEND_DIR, "notification_queue.json")
+NOTIFICATION_QUEUE_PATH = os.path.join(DATA_DIR, "notification_queue.json")
 
 # =============================================================================
 # Server Configuration
@@ -119,3 +119,9 @@ SETTING_AUTO_COPY_TEXT = "auto_copy_text"
 SETTING_PROMPT_UPLOAD_PATH = "prompt_upload_path"
 SETTING_PREVENT_SLEEP_DURING_TRANSFER = "prevent_sleep_during_transfer"
 SETTING_LANGUAGE = "language"
+
+# WeType (微信输入法) clipboard sync settings
+SETTING_WETYPE_ENABLED = "wetype_enabled"
+SETTING_WETYPE_POLL_INTERVAL = "wetype_poll_interval"
+SETTING_WETYPE_BACKEND = "wetype_clipboard_backend"
+SETTING_WETYPE_DEVICE_NAME = "wetype_device_name"

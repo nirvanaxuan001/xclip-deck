@@ -1,5 +1,5 @@
 """
-HTML Templates Module for decky-send
+HTML Templates Module for xclip-deck
 
 This module contains HTML templates and HTTP request handlers for:
 - File manager standalone page
@@ -123,7 +123,7 @@ def _acquire_transfer_sleep_block(plugin):
                 _transfer_sleep_proc = subprocess.Popen(
                     [
                         inhibit_cmd,
-                        "--why=Decky-send file transfer in progress",
+                        "--why=XClip Deck file transfer in progress",
                         "--what=sleep:idle",
                         "--mode=block",
                         "sleep",
@@ -243,7 +243,16 @@ async def _compute_file_hash_async(path, algo="sha256"):
 
 
 
+_EMIT_TIMEOUT_SECONDS = 2.0
+
+
 async def _emit_decky(plugin, event, payload):
+    """Emit a Decky event without ever freezing the caller's loop.
+
+    The plugin main loop can be busy (or wedged) while the HTTP server loop is
+    healthy; a cross-loop emit without a timeout would pin a request handler
+    forever and take the whole service down.
+    """
     try:
         target_loop = getattr(plugin, "main_loop", None)
         try:
@@ -253,15 +262,21 @@ async def _emit_decky(plugin, event, payload):
         if target_loop and target_loop.is_running() and target_loop is not current_loop:
             future = asyncio.run_coroutine_threadsafe(decky.emit(event, payload), target_loop)
             try:
-                await asyncio.wrap_future(future)
+                await asyncio.wait_for(asyncio.wrap_future(future), _EMIT_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                decky.logger.warning(f"Decky emit timed out ({event})")
+                try:
+                    future.cancel()
+                except Exception:
+                    pass
             except Exception as emit_error:
                 decky.logger.error(f"Decky emit failed ({event}): {emit_error}")
             return
-        await decky.emit(event, payload)
+        await asyncio.wait_for(decky.emit(event, payload), _EMIT_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        decky.logger.warning(f"Decky emit timed out ({event})")
     except Exception as emit_error:
         decky.logger.error(f"Decky emit failed ({event}): {emit_error}")
-
-
 _REMOTE_WEB_BUNDLE_DIRNAME = "remote_web_ui"
 _REMOTE_WEB_ENTRYPOINT = "index.html"
 _REMOTE_WEB_REQUIRED_ITEMS = (
@@ -274,10 +289,12 @@ _REMOTE_WEB_REQUIRED_ITEMS = (
     "canvaskit",
     "icons",
 )
-_REMOTE_WEB_RESERVED_EXACT = {"api", "upload", "upload-chunk", "upload-status", "upload-text", "transfer", "transfer/"}
+_REMOTE_WEB_RESERVED_EXACT = {"api", "upload", "upload-chunk", "upload-status", "upload-text", "transfer", "transfer/", "wetype"}
 _REMOTE_WEB_RESERVED_PREFIXES = ("api/",)
 _REMOTE_WEB_STATIC_PREFIXES = ("assets/", "canvaskit/", "icons/")
 _REMOTE_WEB_NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, max-age=0"
+
+
 
 
 def _get_remote_web_cache_token(plugin=None, bundle_root: Path | None = None) -> str:
@@ -318,7 +335,7 @@ def _build_remote_web_cache_guard_script(cache_token: str) -> str:
         "<script>"
         "(function(){"
         f"const token={repr(cache_token)};"
-        "const marker='__friendeck_cache_guard_token__';"
+        "const marker='__xclipdeck_cache_guard_token__';"
         "let markerMatched=false;"
         "try{markerMatched=sessionStorage.getItem(marker)===token;}catch(_e){}"
         "if(markerMatched){return;}"
@@ -346,13 +363,15 @@ def _render_remote_web_index(path: Path, cache_token: str) -> str:
     html = _read_remote_web_text(path)
     guard = _build_remote_web_cache_guard_script(cache_token)
     drag_bridge_tag = f'<script src="drag_to_transfer_bridge.js?v={cache_token}"></script>'
+    wetype_tag = f'<script src="wetype_entry.js?v={cache_token}"></script>'
     bootstrap_tag = f'<script src="flutter_bootstrap.js?v={cache_token}" async></script>'
+    injected = guard + drag_bridge_tag + wetype_tag + bootstrap_tag
 
     if "<script src=\"flutter_bootstrap.js\" async></script>" in html:
-        return html.replace("<script src=\"flutter_bootstrap.js\" async></script>", guard + drag_bridge_tag + bootstrap_tag, 1)
+        return html.replace("<script src=\"flutter_bootstrap.js\" async></script>", injected, 1)
     if "</body>" in html:
-        return html.replace("</body>", guard + drag_bridge_tag + bootstrap_tag + "</body>", 1)
-    return html + guard + drag_bridge_tag + bootstrap_tag
+        return html.replace("</body>", injected + "</body>", 1)
+    return html + injected
 
 
 def _render_remote_web_bootstrap(path: Path, cache_token: str) -> str:
@@ -425,7 +444,7 @@ def _is_valid_remote_web_bundle(path: Path) -> bool:
 def _candidate_remote_web_dirs() -> list[Path]:
     candidates: list[Path] = []
 
-    env_path = (os.getenv("FRIENDECK_WEB_BUNDLE_DIR") or "").strip()
+    env_path = (os.getenv("XCLIPDECK_WEB_BUNDLE_DIR") or os.getenv("FRIENDECK_WEB_BUNDLE_DIR") or "").strip()
     if env_path:
         candidates.append(Path(env_path))
 
@@ -615,7 +634,7 @@ def get_file_manager_html():
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Friendeck 文件管理器</title>
+        <title>XClip Deck 文件管理器</title>
         <style>
             :root {
                 --md-sys-color-primary: #8fd8cc;
@@ -1140,8 +1159,8 @@ def get_file_manager_html():
             const I18N = {
                 'zh-CN': {
                     title: {
-                        fileManager: 'Friendeck 文件管理器',
-                        upload: 'Friendeck 文件上传'
+                        fileManager: 'XClip Deck 文件管理器',
+                        upload: 'XClip Deck 文件上传'
                     },
                     subtitle: '将文件或文本上传到 Steam Deck',
                     tabs: {
@@ -1244,8 +1263,8 @@ def get_file_manager_html():
                 },
                 'en-US': {
                     title: {
-                        fileManager: 'Friendeck File Manager',
-                        upload: 'Friendeck File Transfer'
+                        fileManager: 'XClip Deck File Manager',
+                        upload: 'XClip Deck File Transfer'
                     },
                     subtitle: 'Upload files or text to Steam Deck',
                     tabs: {
@@ -1624,7 +1643,7 @@ def get_file_manager_html():
                     newMenu.appendChild(menuItem);
                 });
 
-                const PINNED_STORAGE_KEY = 'decky_send_pinned_items';
+                const PINNED_STORAGE_KEY = 'xclip_deck_pinned_items';
 
                 function loadPinnedMap() {
                     try {
@@ -2768,7 +2787,7 @@ async def handle_index(request):
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Friendeck 文件上传</title>
+        <title>XClip Deck 文件上传</title>
         <style>
             :root {
                 --bg: #0f1419;
@@ -3497,7 +3516,7 @@ async def handle_index(request):
         </style>
     </head>
     <body>
-        <h1>Friendeck</h1>
+        <h1>XClip Deck</h1>
         <p class="subtitle" data-i18n="subtitle">将文件或文本上传到 Steam Deck</p>
         
         <!-- Tab Container -->
@@ -3721,8 +3740,8 @@ async def handle_index(request):
             const I18N = {
                 'zh-CN': {
                     title: {
-                        fileManager: 'Friendeck 文件管理器',
-                        upload: 'Friendeck 文件上传'
+                        fileManager: 'XClip Deck 文件管理器',
+                        upload: 'XClip Deck 文件上传'
                     },
                     subtitle: '将文件或文本上传到 Steam Deck',
                     tabs: {
@@ -3825,8 +3844,8 @@ async def handle_index(request):
                 },
                 'en-US': {
                     title: {
-                        fileManager: 'Friendeck File Manager',
-                        upload: 'Friendeck File Transfer'
+                        fileManager: 'XClip Deck File Manager',
+                        upload: 'XClip Deck File Transfer'
                     },
                     subtitle: 'Upload files or text to Steam Deck',
                     tabs: {
@@ -5484,7 +5503,7 @@ const textInput = document.getElementById('text-input');
                 newMenu.appendChild(menuItem);
             });
 
-            const PINNED_STORAGE_KEY = 'decky_send_pinned_items';
+            const PINNED_STORAGE_KEY = 'xclip_deck_pinned_items';
 
             function loadPinnedMap() {
                 try {
@@ -8260,12 +8279,6 @@ async def handle_system_control(request, plugin):
             return web.json_response({"status": "error", "message": result.get("message", "Failed to start service")}, status=500)
 
         if action == "stop_service":
-            try:
-                plugin.server_running = False
-                with open(plugin.switch_file_path, 'w') as f:
-                    f.write('0')
-            except Exception as sync_error:
-                decky.logger.warning(f"Failed to pre-sync stop_service state: {sync_error}")
             asyncio.create_task(_deferred_stop_server(plugin))
             return web.json_response({"status": "success", "action": action, "message": "Service stop requested"})
 
@@ -8384,40 +8397,52 @@ async def handle_terminal_stop(request, plugin):
 
 
 async def handle_text_upload(request, plugin):
-    """Handle text upload request
-    
-    Args:
-        request: aiohttp request object
-        plugin: Plugin instance to access decky_send_dir and text_file_path
+    """Handle text upload request.
+
+    Every helper that can block (clipboard tools, notify-send, JSON queue) is
+    pushed to a worker thread with a timeout.  A stuck helper may lose one
+    worker thread, but it can no longer freeze the HTTP server loop.
     """
     try:
-        # Parse JSON request body
-        data = await request.json()
+        try:
+            data = await asyncio.wait_for(request.json(), 10.0)
+        except asyncio.TimeoutError:
+            return web.json_response({"status": "error", "message": "Request body timeout"}, status=408)
+        except Exception as parse_error:
+            return web.json_response(
+                {"status": "error", "message": f"Invalid JSON body: {parse_error}"},
+                status=400,
+            )
+
         text = data.get('text', '')
-        
+
         if not text:
             return web.json_response({"status": "error", "message": "No text provided"}, status=400)
-        
-        # Ensure decky_send_dir exists
-        os.makedirs(plugin.decky_send_dir, exist_ok=True)
-        
+
+        # Ensure data_dir exists
+        os.makedirs(plugin.data_dir, exist_ok=True)
+
         # Write text to file (overwrite if exists)
         with open(plugin.text_file_path, 'w', encoding='utf-8') as f:
             f.write(text)
         decky.logger.info(f"Saved text to file: {plugin.text_file_path}")
-        
+
         # Emit text received event to frontend with the saved text
         # NOTE: Wrap in list for frontend destructuring
         await _emit_decky(plugin, "text_received", [text])
 
-        # Auto-copy text to clipboard if enabled
+        # Auto-copy text to clipboard if enabled.  Keep the existing backend
+        # selection untouched; only move it off the event loop.
         if getattr(plugin, "auto_copy_text_enabled", False):
             try:
-                if not utils.set_clipboard_text(text):
+                copied = await asyncio.wait_for(
+                    asyncio.to_thread(utils.set_clipboard_text, text), 8.0
+                )
+                if not copied:
                     decky.logger.warning("Auto copy text failed: clipboard utility not available")
             except Exception as copy_error:
                 decky.logger.warning(f"Auto copy text failed: {copy_error}")
-        
+
         # Send notifications (Decky UI + system) so it works even when UI is closed
         notification_title = "文本传输完成"
         notification_msg = "新的文本内容已接收并保存"
@@ -8429,12 +8454,118 @@ async def handle_text_upload(request, plugin):
             })
         except Exception as notify_error:
             decky.logger.error(f"Failed to emit Decky notification for text upload: {notify_error}")
-        utils.send_system_notification(notification_title, notification_msg, 5)
-        utils.queue_notification(notification_title, notification_msg)
-        
+        try:
+            await asyncio.to_thread(
+                utils.send_system_notification, notification_title, notification_msg, 5
+            )
+        except Exception as sys_notify_error:
+            decky.logger.debug(f"System notification failed: {sys_notify_error}")
+        try:
+            await asyncio.to_thread(
+                utils.queue_notification, notification_title, notification_msg
+            )
+        except Exception as queue_error:
+            decky.logger.debug(f"Queue notification failed: {queue_error}")
+
         return web.json_response({"status": "success", "message": "Text received successfully"})
 
     except Exception as e:
         decky.logger.error(f"Text upload error: {e}")
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
+
+# =============================================================================
+# Health check
+# =============================================================================
+
+def _wetype_health_label(plugin):
+    try:
+        import wetype_sync
+        if not getattr(plugin, "wetype_enabled", False):
+            return "disabled"
+        return "running" if wetype_sync.is_running(plugin, timeout=0.4) else "error"
+    except Exception:
+        return "unavailable"
+
+
+async def handle_health(request, plugin):
+    """Cheap liveness probe used by supervisors and the watchdog."""
+    try:
+        started_at = float(getattr(plugin, "server_started_ts", 0.0) or 0.0)
+        uptime = int(time.time() - started_at) if started_at else 0
+        wetype = await asyncio.to_thread(_wetype_health_label, plugin)
+        return web.json_response({
+            "status": "ok",
+            "plugin": "xclip-deck",
+            "pid": os.getpid(),
+            "uptime_s": uptime,
+            "wetype": wetype,
+        })
+    except Exception as e:
+        decky.logger.error(f"Health check error: {e}")
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
+# =============================================================================
+# WeType clipboard sync page + API
+# =============================================================================
+
+async def handle_wetype_page(request, plugin):
+    """Redirect /wetype to the standalone pairing page served from the bundle."""
+    raise web.HTTPFound("/wetype.html")
+
+
+async def handle_wetype_api(request, plugin):
+    """JSON API used by the remote web page and (indirectly) the QAM panel."""
+    action = str(request.match_info.get("action", "") or "").strip().lower()
+    try:
+        data = {}
+        if request.method == "POST":
+            try:
+                raw = await asyncio.wait_for(request.json(), 5.0)
+                if isinstance(raw, dict):
+                    data = raw
+            except Exception:
+                data = {}
+
+        if action == "status":
+            return web.json_response(await plugin.get_wetype_status())
+
+        if action == "self-check":
+            return web.json_response(await plugin.wetype_self_check())
+
+        if action == "log":
+            requested = request.query.get("lines", data.get("lines", 80))
+            return web.json_response(await plugin.get_wetype_log(requested))
+
+        if action == "enabled":
+            enabled = data.get("enabled", request.query.get("enabled", False))
+            if isinstance(enabled, str):
+                enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+            return web.json_response(await plugin.set_wetype_enabled(bool(enabled)))
+
+        if action == "pair":
+            result = await plugin.wetype_pair(data.get("code", ""))
+            status_code = 200 if result.get("status") != "error" else 400
+            return web.json_response(result, status=status_code)
+
+        if action == "sync":
+            return web.json_response(await plugin.wetype_sync_now())
+
+        if action == "unbind":
+            return web.json_response(await plugin.wetype_unbind(data.get("uin", 0)))
+
+        if action == "restart":
+            return web.json_response(await plugin.wetype_restart())
+
+        if action == "settings":
+            return web.json_response(await plugin.set_wetype_settings(
+                poll_interval=data.get("poll_interval"),
+                backend=data.get("backend"),
+                device_name=data.get("device_name"),
+            ))
+
+        return web.json_response({"status": "error", "message": "未知操作"}, status=404)
+    except Exception as e:
+        decky.logger.error(f"WeType API error ({action}): {e}")
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
