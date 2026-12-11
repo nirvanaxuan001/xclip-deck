@@ -207,8 +207,16 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["daemon"], "error")
         self.assertTrue(snapshot["last_error"])
 
-    def test_self_check_warns_when_tools_missing(self):
+    def test_self_check_reports_adapter_mode(self):
         self.plugin.wetype_binary_path = "/bin/echo"
+        report = wetype_sync.self_check(self.plugin)
+        # No wl-clipboard/xclip/xsel/klipper: the bundled adapter delivers text
+        # through the Steam client clipboard, so x11 stays available.
+        self.assertEqual(report["backend"], "x11")
+        self.assertEqual(report["delivery"], "steam-client")
+        self.assertTrue(any("适配器" in note for note in report["notes"]))
+
+    def test_self_check_warns_when_adapter_missing(self):
         original = wetype_sync.clipboard_tools
         wetype_sync.clipboard_tools = lambda: {
             "wl_copy": None,
@@ -216,13 +224,14 @@ class SnapshotTests(unittest.TestCase):
             "xclip": None,
             "xsel": None,
             "qdbus": None,
+            "shim": None,
         }
         try:
             report = wetype_sync.self_check(self.plugin)
         finally:
             wetype_sync.clipboard_tools = original
         self.assertEqual(report["backend"], "")
-        self.assertTrue(any("xclip" in warning for warning in report["warnings"]))
+        self.assertTrue(any("适配器" in warning for warning in report["warnings"]))
 
     def test_backend_preference_override(self):
         self.plugin.wetype_clipboard_backend = "x11"
@@ -283,6 +292,62 @@ class CacheTests(unittest.TestCase):
         snapshot = wetype_sync.snapshot(self.plugin)
         self.assertEqual(snapshot["daemon"], "error")
         self.assertTrue(snapshot["last_error"])
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.plugin = make_plugin()
+        self.tmp = tempfile.mkdtemp(prefix="adapter-", dir=_support.WORK_DIR)
+
+    def test_shim_captures_and_serves_text(self):
+        shim = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin", "xclip"))
+        inbox = os.path.join(self.tmp, "inbox.txt")
+        outbox = os.path.join(self.tmp, "outbox.txt")
+        env = dict(os.environ, XCLIPDECK_SHIM_INBOX=inbox, XCLIPDECK_SHIM_OUTBOX=outbox)
+        # No system clipboard tool here, so the adapter must use the file sink.
+        env["PATH"] = "/usr/bin:/bin"
+
+        write = subprocess.run(
+            [shim, "-selection", "clipboard", "-i", "-t", "UTF8_STRING"],
+            input="你好 deck".encode("utf-8"),
+            env=env,
+            capture_output=True,
+        )
+        self.assertEqual(write.returncode, 0, write.stderr)
+        with open(inbox, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "你好 deck")
+
+        read = subprocess.run(
+            [shim, "-selection", "clipboard", "-o", "-t", "UTF8_STRING"],
+            env=env,
+            capture_output=True,
+        )
+        self.assertEqual(read.returncode, 1, "empty outbox must report no text")
+
+        with open(outbox, "w", encoding="utf-8") as handle:
+            handle.write("from deck")
+        read = subprocess.run(
+            [shim, "-selection", "clipboard", "-o", "-t", "UTF8_STRING"],
+            env=env,
+            capture_output=True,
+        )
+        self.assertEqual(read.returncode, 0)
+        self.assertEqual(read.stdout.decode("utf-8"), "from deck")
+
+    def test_consume_inbox_and_deliver(self):
+        inbox = wetype_sync.inbox_path(self.plugin)
+        os.makedirs(os.path.dirname(inbox), exist_ok=True)
+        with open(inbox, "w", encoding="utf-8") as handle:
+            handle.write("clipboard text")
+
+        self.assertEqual(wetype_sync._consume_inbox(self.plugin), "clipboard text")
+        self.assertIsNone(wetype_sync._consume_inbox(self.plugin))
+
+        # No main loop in this test: delivery falls back to the toast queue.
+        self.assertTrue(wetype_sync._deliver_text(self.plugin, "clipboard text", "test"))
+        with open(self.plugin.text_file_path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "clipboard text")
+        self.assertGreater(self.plugin.wetype_last_sync_at, 0)
 
 
 class ProcessTests(unittest.TestCase):

@@ -70,6 +70,12 @@ wxclipd run \
   cost). The "立即同步 / Sync now" button calls the `sync` control command.
 - Clipboard backend is auto-detected (`wl-clipboard` first, then `xclip`); the
   QAM settings tab can force `wayland` or `x11`.
+- `bin/xclip` is a small adapter (not upstream): SteamOS has neither
+  `wl-clipboard` nor `xclip`, so the adapter forwards to xsel/Klipper/wl-clipboard
+  when present and otherwise writes the text to `<runtime>/wetype-inbox.txt`,
+  where the plugin picks it up and delivers it through the Steam client
+  clipboard (`wetype_text` event). Phone -> Deck works in that mode; Deck -> phone
+  still needs a real clipboard tool.
 
 ## Updating
 

@@ -730,6 +730,16 @@ const WetypeSettingsTab = () => {
     }
   };
 
+  const deliveryLabels: Record<string, string> = {
+    "system-xclip": t("wetype.settings.deliverySystemXclip"),
+    "shim-xsel": t("wetype.settings.deliveryXsel"),
+    "shim-klipper": t("wetype.settings.deliveryKlipper"),
+    "shim-wl-clipboard": t("wetype.settings.deliveryWl"),
+    "steam-client": t("wetype.settings.deliverySteamClient"),
+  };
+  const deliveryLabel = (mode?: string) =>
+    deliveryLabels[mode || ""] || mode || "-";
+
   const pollOptions = ["30", "60", "90", "120", "180"].map((value) => ({
     data: value,
     label: t("wetype.settings.pollOption", { seconds: value }),
@@ -810,10 +820,21 @@ const WetypeSettingsTab = () => {
               ).map((warning: string, index: number) => (
                 <div key={index}>• {warning}</div>
               ))}
+              {(selfCheck.notes || []).map((note: string, index: number) => (
+                <div key={`note-${index}`} style={{ color: "#9aa0a6" }}>
+                  · {note}
+                </div>
+              ))}
               <div>{t("wetype.settings.backendActive", { backend: selfCheck.backend || "-" })}</div>
               <div>
+                {t("wetype.settings.deliveryLabel", {
+                  mode: deliveryLabel(selfCheck.delivery),
+                })}
+              </div>
+              <div>
                 wl-copy: {(selfCheck.tools && selfCheck.tools.wl_copy) || "-"} · xclip:{" "}
-                {(selfCheck.tools && selfCheck.tools.xclip) || "-"}
+                {(selfCheck.tools && selfCheck.tools.xclip) || "-"} · shim:{" "}
+                {(selfCheck.tools && selfCheck.tools.shim) || "-"}
               </div>
             </div>
           </PanelSectionRow>
@@ -1414,10 +1435,33 @@ function ContentBody() {
       })();
     });
     
+    // WeType clipboard text: always deliver through the Steam client clipboard
+    // (the plugin's xclip adapter hands the text to this event on stock SteamOS,
+    // where no wl-clipboard/xclip exists).
+    const wetypeTextListener = addEventListener<[text: unknown]>("wetype_text", ([text]) => {
+      const normalizedText = normalizeText(text);
+      if (!normalizedText) return;
+      setTextStatus({
+        received: true,
+        content: normalizedText
+      });
+      void (async () => {
+        const steamSuccess = await copyViaSteamClient(normalizedText);
+        if (!steamSuccess) {
+          await copyToClipboard(normalizedText, true);
+        }
+        toaster.toast({
+          title: t("wetype.copiedTitle"),
+          body: t("wetype.copiedBody", { count: normalizedText.length })
+        });
+      })();
+    });
+
     return () => {
       removeEventListener("transfer_status", transferListener);
       removeEventListener("transfer_complete", transferCompleteListener);
       removeEventListener("text_received", textReceivedListener);
+      removeEventListener("wetype_text", wetypeTextListener);
     };
   }, []);
   

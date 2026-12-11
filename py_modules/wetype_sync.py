@@ -15,6 +15,7 @@
 # Nothing in here blocks an event loop: callers wrap these functions in
 # asyncio.to_thread() (see main.py / html_templates.py).
 
+import asyncio
 import glob
 import json
 import os
@@ -47,6 +48,10 @@ STOP_TIMEOUT = 5.0
 SYNC_WAIT_SECONDS = 8.0
 
 CONTROL_SOCKET_NAME = "control.sock"
+SHIM_NAME = "xclip"
+SHIM_INBOX_NAME = "wetype-inbox.txt"
+SHIM_OUTBOX_NAME = "wetype-outbox.txt"
+INBOX_POLL_INTERVAL = 2.0
 
 # The daemon answers `status` / `devices` with a round-trip to the WeType
 # servers, so UI polling reads a local cache refreshed at most once per TTL.
@@ -104,6 +109,20 @@ def pid_file_path(plugin=None):
     return os.path.join(runtime_root(plugin), PID_FILE_NAME)
 
 
+def plugin_bin_dir():
+    """Directory holding the bundled `wxclipd` and the `xclip` adapter."""
+    return os.path.join(plugin_root(), "bin")
+
+
+def inbox_path(plugin=None):
+    """Where the bundled xclip adapter writes text captured from wxclipd."""
+    return os.path.join(runtime_root(plugin), SHIM_INBOX_NAME)
+
+
+def outbox_path(plugin=None):
+    return os.path.join(runtime_root(plugin), SHIM_OUTBOX_NAME)
+
+
 def log_file_path(plugin=None):
     log_dir = getattr(decky, "DECKY_PLUGIN_LOG_DIR", None) or "/tmp"
     try:
@@ -135,6 +154,12 @@ def init_state(plugin):
     plugin.wetype_started_at = float(getattr(plugin, "wetype_started_at", 0.0) or 0.0)
     plugin.wetype_last_sync_at = float(getattr(plugin, "wetype_last_sync_at", 0.0) or 0.0)
     plugin.wetype_last_version = int(getattr(plugin, "wetype_last_version", 0) or 0)
+    plugin.wetype_last_inbox_mtime = float(
+        getattr(plugin, "wetype_last_inbox_mtime", 0.0) or 0.0
+    )
+    plugin.wetype_last_delivered_text = str(
+        getattr(plugin, "wetype_last_delivered_text", "") or ""
+    )
     plugin.wetype_last_error = str(getattr(plugin, "wetype_last_error", "") or "")
     cache = getattr(plugin, "wetype_cache", None)
     if not isinstance(cache, dict):
@@ -150,6 +175,7 @@ def init_state(plugin):
     plugin.wetype_restart_attempts = int(getattr(plugin, "wetype_restart_attempts", 0) or 0)
     plugin.wetype_next_retry = float(getattr(plugin, "wetype_next_retry", 0.0) or 0.0)
     plugin.wetype_watchdog_thread = getattr(plugin, "wetype_watchdog_thread", None)
+    plugin.wetype_inbox_thread = getattr(plugin, "wetype_inbox_thread", None)
     plugin.wetype_stop_event = getattr(plugin, "wetype_stop_event", None)
     plugin.wetype_lock = getattr(plugin, "wetype_lock", None) or threading.RLock()
 
@@ -289,12 +315,15 @@ def _which(binary):
 
 
 def clipboard_tools():
+    """Real system tools only (the bundled adapter is reported separately)."""
+    shim = os.path.join(plugin_bin_dir(), SHIM_NAME)
     return {
         "wl_copy": _which("wl-copy"),
         "wl_paste": _which("wl-paste"),
         "xclip": _which("xclip"),
         "xsel": _which("xsel"),
         "qdbus": _which("qdbus"),
+        "shim": shim if os.path.isfile(shim) else None,
     }
 
 
@@ -336,11 +365,17 @@ def _detect_xauthority():
 
 
 def resolve_backend(plugin):
-    """Return ``wayland``/``x11``/``""`` (unavailable) for the current host."""
+    """Return ``wayland``/``x11``/``""`` (unavailable) for the current host.
+
+    ``x11`` also covers the bundled ``bin/xclip`` adapter: it forwards to a real
+    xclip/xsel/Klipper/wl-clipboard, and otherwise hands the text to the plugin,
+    which delivers it through the Steam client clipboard (the only copy path
+    available on a stock SteamOS install).
+    """
     preference = str(getattr(plugin, "wetype_clipboard_backend", "auto") or "auto").lower()
     tools = clipboard_tools()
     wayland_ready = bool(tools["wl_copy"] and tools["wl_paste"])
-    x11_ready = bool(tools["xclip"])
+    x11_ready = bool(tools["xclip"] or tools["xsel"] or tools["qdbus"] or tools.get("shim"))
 
     if preference == "wayland":
         return "wayland" if wayland_ready else ""
@@ -348,9 +383,7 @@ def resolve_backend(plugin):
         return "x11" if x11_ready else ""
     if wayland_ready:
         return "wayland"
-    if x11_ready:
-        return "x11"
-    return ""
+    return "x11" if x11_ready else ""
 
 
 def build_env(plugin):
@@ -359,7 +392,11 @@ def build_env(plugin):
     env = {
         "HOME": getattr(decky, "DECKY_USER_HOME", None) or os.path.expanduser("~"),
         "USER": getattr(decky, "DECKY_USER", None) or os.environ.get("USER", "deck"),
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "PATH": os.pathsep.join(
+            [plugin_bin_dir(), "/usr/local/bin", "/usr/bin", "/bin"]
+        ),
+        "XCLIPDECK_SHIM_INBOX": inbox_path(plugin),
+        "XCLIPDECK_SHIM_OUTBOX": outbox_path(plugin),
         "XDG_RUNTIME_DIR": runtime_dir,
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime_dir}/bus",
         "LANG": "C.UTF-8",
@@ -367,13 +404,17 @@ def build_env(plugin):
         "LD_LIBRARY_PATH": "",
         "WXCLIPD_STATE": state_dir(plugin),
     }
+    env["DISPLAY"] = os.environ.get("DISPLAY") or ":0"
+    authority = _detect_xauthority()
+    if authority:
+        env["XAUTHORITY"] = authority
     if backend == "wayland":
         env["WAYLAND_DISPLAY"] = _detect_wayland_display()
     else:
-        env["DISPLAY"] = os.environ.get("DISPLAY") or ":0"
-        authority = _detect_xauthority()
-        if authority:
-            env["XAUTHORITY"] = authority
+        # The bundled adapter may still fall back to wl-clipboard.
+        wayland_display = _detect_wayland_display()
+        if wayland_display and glob.glob(os.path.join(_user_runtime_dir(), wayland_display)):
+            env["WAYLAND_DISPLAY"] = wayland_display
     return env
 
 
@@ -488,10 +529,10 @@ def start_daemon(plugin, reason="manual"):
 
         backend = resolve_backend(plugin)
         if not backend:
-            tools = clipboard_tools()
             raise WetypeError(
-                "找不到可用的剪贴板后端：需要 wl-clipboard（wl-copy/wl-paste）或 xclip"
-                f"（当前探测结果: wl-copy={tools['wl_copy']}, xclip={tools['xclip']}）"
+                "剪贴板后端设置为 wayland，但系统缺少 wl-clipboard（wl-copy/wl-paste）。"
+                "请把设置里的剪贴板后端改回 auto 或 x11：x11 会通过插件自带的 xclip "
+                "适配器转发到 xsel / Klipper，或直接把文本交给 Steam 客户端剪贴板。"
             )
 
         os.makedirs(state_dir(plugin), exist_ok=True)
@@ -499,6 +540,14 @@ def start_daemon(plugin, reason="manual"):
             os.chmod(state_dir(plugin), 0o700)
         except Exception:
             pass
+
+        # Drop text captured by a previous run so it is not replayed.
+        try:
+            os.remove(inbox_path(plugin))
+        except OSError:
+            pass
+        plugin.wetype_last_inbox_mtime = 0.0
+        plugin.wetype_last_delivered_text = ""
 
         log_path = log_file_path(plugin)
         _rotate_log(log_path)
@@ -626,6 +675,96 @@ def stop_daemon(plugin, reason="manual"):
 
 
 # =============================================================================
+# Text delivery (xclip adapter -> Steam client clipboard)
+# =============================================================================
+
+def _emit_event(plugin, event, payload):
+    """Emit a decky event from a worker thread; returns True if delivered."""
+    loop = getattr(plugin, "main_loop", None)
+    if loop is None or not loop.is_running():
+        return False
+
+    async def _do():
+        try:
+            await decky.emit(event, payload)
+            return True
+        except Exception as error:
+            config.logger.warning(f"WeType emit failed ({event}): {error}")
+            return False
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(_do(), loop)
+        return bool(future.result(timeout=3.0))
+    except Exception as error:
+        config.logger.warning(f"WeType emit scheduling failed ({event}): {error}")
+        return False
+
+
+def _consume_inbox(plugin):
+    """Return new text captured by the xclip adapter, or None."""
+    path = inbox_path(plugin)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    if mtime <= float(getattr(plugin, "wetype_last_inbox_mtime", 0.0) or 0.0):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as inbox:
+            text = inbox.read()
+    except OSError:
+        return None
+
+    plugin.wetype_last_inbox_mtime = mtime
+    if not text or text == getattr(plugin, "wetype_last_delivered_text", ""):
+        return None
+    plugin.wetype_last_delivered_text = text
+    return text
+
+
+def _deliver_text(plugin, text, source="poll"):
+    """Persist the text and hand it to the QAM, which owns the Steam clipboard."""
+    if not text:
+        return False
+
+    plugin.wetype_last_sync_at = time.time()
+    try:
+        os.makedirs(os.path.dirname(plugin.text_file_path), exist_ok=True)
+        with open(plugin.text_file_path, "w", encoding="utf-8") as text_file:
+            text_file.write(text)
+    except Exception as error:
+        config.logger.warning(f"Failed to persist WeType text: {error}")
+
+    emitted = _emit_event(plugin, "wetype_text", [text])
+    if emitted:
+        utils.queue_notification("微信输入法剪贴板", "已同步到 Steam 剪贴板")
+    else:
+        utils.queue_notification("微信输入法剪贴板", text[:120])
+
+    config.logger.info(
+        "WeType clipboard delivered (%s, %d chars, emitted=%s)",
+        source,
+        len(text),
+        emitted,
+    )
+    return True
+
+
+def _inbox_loop(plugin, stop_event):
+    """Poll the adapter inbox while WeType sync is enabled."""
+    while not stop_event.is_set():
+        try:
+            if bool(getattr(plugin, "wetype_enabled", False)):
+                text = _consume_inbox(plugin)
+                if text:
+                    _deliver_text(plugin, text, "watch")
+        except Exception as error:
+            config.logger.debug(f"WeType inbox watcher error: {error}")
+        if stop_event.wait(INBOX_POLL_INTERVAL):
+            break
+
+
+# =============================================================================
 # Auto-restart watchdog
 # =============================================================================
 
@@ -708,17 +847,25 @@ def start_watchdog(plugin):
         daemon=True,
     )
     plugin.wetype_watchdog_thread.start()
+    plugin.wetype_inbox_thread = threading.Thread(
+        target=_inbox_loop,
+        args=(plugin, plugin.wetype_stop_event),
+        name="xclip-deck-wetype-inbox",
+        daemon=True,
+    )
+    plugin.wetype_inbox_thread.start()
 
 
 def stop_watchdog(plugin):
     stop_event = getattr(plugin, "wetype_stop_event", None)
     if stop_event is not None:
         stop_event.set()
-    thread = getattr(plugin, "wetype_watchdog_thread", None)
-    if thread is not None and thread.is_alive():
-        thread.join(timeout=2.0)
+    for name in ("wetype_watchdog_thread", "wetype_inbox_thread"):
+        thread = getattr(plugin, name, None)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+        setattr(plugin, name, None)
     plugin.wetype_stop_event = None
-    plugin.wetype_watchdog_thread = None
 
 
 # =============================================================================
@@ -822,8 +969,13 @@ def sync_now(plugin, wait_seconds=SYNC_WAIT_SECONDS):
 
     deadline = time.time() + max(1.0, float(wait_seconds))
     after = None
+    delivered = False
     while time.time() < deadline:
         time.sleep(0.4)
+        text = _consume_inbox(plugin)
+        if text:
+            delivered = _deliver_text(plugin, text, "sync-now")
+            break
         try:
             after = control_status(plugin)
         except Exception:
@@ -831,6 +983,11 @@ def sync_now(plugin, wait_seconds=SYNC_WAIT_SECONDS):
         version = (after.get("clipboard") or {}).get("version")
         if before_version is None or version != before_version:
             break
+
+    if not delivered:
+        text = _consume_inbox(plugin)
+        if text:
+            delivered = _deliver_text(plugin, text, "sync-now-late")
 
     if after is None:
         try:
@@ -861,6 +1018,7 @@ def sync_now(plugin, wait_seconds=SYNC_WAIT_SECONDS):
         "from_uin": clipboard.get("from_uin"),
         "expired": bool(clipboard.get("expired")),
         "synced_at": plugin.wetype_last_sync_at,
+        "copied": bool(delivered),
         "message": "已拉取新内容" if changed else "服务端暂无新内容",
     }
 
@@ -945,6 +1103,7 @@ def snapshot(plugin):
         "last_error": error,
         "backend": backend,
         "backend_preference": str(getattr(plugin, "wetype_clipboard_backend", "auto")),
+        "delivery": delivery_mode(plugin),
         "poll_interval": int(getattr(plugin, "wetype_poll_interval", DEFAULT_POLL_INTERVAL)),
         "device_name": str(getattr(plugin, "wetype_device_name", DEFAULT_DEVICE_NAME)),
         "binary_path": binary,
@@ -954,26 +1113,51 @@ def snapshot(plugin):
     }
 
 
+def delivery_mode(plugin):
+    """How text reaches the local clipboard (reported in the self check)."""
+    tools = clipboard_tools()
+    if tools["xclip"]:
+        return "system-xclip"
+    if tools["xsel"]:
+        return "shim-xsel"
+    if tools["qdbus"]:
+        return "shim-klipper"
+    if tools["wl_copy"] and tools["wl_paste"]:
+        return "shim-wl-clipboard"
+    return "steam-client"
+
+
 def self_check(plugin):
     """Diagnostics for the 'self check' button in both UIs."""
     binary = binary_path(plugin)
     tools = clipboard_tools()
     backend = resolve_backend(plugin)
     state = state_dir(plugin)
+    enabled = bool(getattr(plugin, "wetype_enabled", False))
+    mode = delivery_mode(plugin)
     warnings = []
+    notes = []
 
     exists = os.path.isfile(binary)
     executable = bool(exists and os.access(binary, os.X_OK))
     if not exists:
-        warnings.append("未找到 bin/wxclipd，请先运行构建 workflow 并放入插件目录")
+        warnings.append("未找到 bin/wxclipd，请使用发布包（见 bin/README.md）")
     elif not executable:
         warnings.append("bin/wxclipd 没有可执行权限（chmod +x）")
-    if not tools["wl_copy"] and not tools["xclip"]:
-        warnings.append("系统既没有 wl-clipboard 也没有 xclip，无法读写剪贴板")
+    if not tools.get("shim"):
+        warnings.append("缺少 bin/xclip 适配器，无法把文本交给 Steam 客户端剪贴板")
     if backend == "":
-        warnings.append("没有可用的剪贴板后端（见上方工具探测）")
+        warnings.append("剪贴板后端设置不可用（wayland 缺少 wl-clipboard）")
     if not os.path.isdir(state):
-        warnings.append("尚未初始化身份目录（首次启用后自动创建）")
+        if enabled:
+            warnings.append("身份目录尚未初始化，启用后会自动创建")
+        else:
+            notes.append("身份目录将在首次启用同步时创建")
+    if mode == "steam-client":
+        notes.append(
+            "系统没有剪贴板 CLI，已启用内置 xclip 适配器：拉取到的文本会通过 "
+            "Steam 客户端剪贴板（QAM 接收事件）写入。"
+        )
 
     return {
         "status": "success",
@@ -986,12 +1170,14 @@ def self_check(plugin):
         "tools": tools,
         "backend": backend,
         "backend_preference": str(getattr(plugin, "wetype_clipboard_backend", "auto")),
+        "delivery": mode,
         "env": build_env(plugin),
         "state_dir": state,
         "state_dir_exists": os.path.isdir(state),
         "control_socket": control_socket_path(plugin),
         "daemon_running": is_running(plugin),
         "warnings": warnings,
+        "notes": notes,
     }
 
 

@@ -79,6 +79,7 @@ Notes:
 
 - The Ctrl/right-click paste trigger is disabled (no `/dev/input` access); freshness comes from the 90 s poll plus **Sync now**.
 - The clipboard backend is auto-detected (`wl-clipboard` first, then `xclip`) and can be forced in the WeType settings tab.
+- **Stock SteamOS has neither `wl-clipboard` nor `xclip`**: the plugin then uses the bundled `bin/xclip` adapter, which hands the text to the QAM and the existing Steam client clipboard path. That mode supports **phone -> Deck** only; **Deck -> phone** needs a readable system clipboard tool (`xclip`/`xsel`/`wl-clipboard`). The settings tab's environment check shows the active delivery mode.
 - In Game Mode only X11/Proton games share this clipboard; the Steam UI (CEF) clipboard is unaffected.
 - Text only; images and files are not supported.
 - If the panel reports "sync component not installed", the package is missing `bin/wxclipd`; use a release from [Releases](https://github.com/nirvanaxuan001/xclip-deck/releases) (see `bin/README.md`).

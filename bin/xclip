@@ -1,0 +1,81 @@
+#!/bin/sh
+# xclip-compatible adapter for wxclipd.
+#
+# SteamOS does not ship wl-clipboard or xclip, so wxclipd's backend detection
+# would fail. This shim is prepended to wxclipd's PATH and provides the tiny
+# xclip subset wxclipd uses:
+#
+#   write: xclip -selection clipboard -i -t UTF8_STRING   (text on stdin)
+#   read:  xclip -selection clipboard -o -t UTF8_STRING
+#
+# It resolves, in order:
+#   1. a real xclip (/usr/bin/xclip, /usr/local/bin/xclip)
+#   2. xsel (X11)
+#   3. KDE Klipper over qdbus (desktop mode)
+#   4. wl-clipboard (Wayland)
+#   5. no tool at all -> captured text is written to $XCLIPDECK_SHIM_INBOX and the
+#      plugin delivers it to the Steam client clipboard through the QAM UI
+#      (the only copy path that works on a stock SteamOS install).
+#
+# Exit codes: 0 on success, 1 when there is no clipboard content / no sink.
+
+set -u
+
+IN="${XCLIPDECK_SHIM_INBOX:-}"
+OUT="${XCLIPDECK_SHIM_OUTBOX:-}"
+
+out_mode=0
+for arg in "$@"; do
+    case "$arg" in
+        -o|--output) out_mode=1 ;;
+        -i|--input) out_mode=0 ;;
+    esac
+done
+
+# 1) Real xclip (skip ourselves; we live in the plugin's bin/ directory).
+for candidate in /usr/bin/xclip /usr/local/bin/xclip /bin/xclip; do
+    if [ -x "$candidate" ] && [ "$candidate" != "$0" ]; then
+        exec "$candidate" "$@"
+    fi
+done
+
+# 2) xsel
+if command -v xsel >/dev/null 2>&1; then
+    if [ "$out_mode" = "1" ]; then
+        exec xsel --clipboard --output
+    fi
+    exec xsel --clipboard --input
+fi
+
+# 3) Klipper over D-Bus (desktop mode)
+if command -v qdbus >/dev/null 2>&1; then
+    if [ "$out_mode" = "1" ]; then
+        exec qdbus org.kde.klipper /klipper getClipboardContents
+    fi
+    text="$(cat)"
+    exec qdbus org.kde.klipper /klipper setClipboardContents "$text"
+fi
+
+# 4) wl-clipboard
+if [ "$out_mode" = "1" ] && command -v wl-paste >/dev/null 2>&1; then
+    exec wl-paste --no-newline
+fi
+if [ "$out_mode" = "0" ] && command -v wl-copy >/dev/null 2>&1; then
+    exec wl-copy --type text/plain
+fi
+
+# 5) No system tool: hand the text to the plugin through a file.
+[ -n "$IN" ] || exit 1
+if [ "$out_mode" = "1" ]; then
+    [ -n "$OUT" ] && [ -f "$OUT" ] || exit 1
+    exec cat "$OUT"
+fi
+
+tmp="$IN.tmp.$$"
+mkdir -p "$(dirname "$IN")" 2>/dev/null || true
+if cat > "$tmp"; then
+    mv -f "$tmp" "$IN"
+    exit 0
+fi
+rm -f "$tmp" 2>/dev/null || true
+exit 1

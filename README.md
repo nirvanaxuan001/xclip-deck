@@ -77,6 +77,7 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 
 - 默认关闭 `Ctrl/右键即时拉取`（不读 `/dev/input`），同步时效靠 90 秒轮询 +「立即同步」。
 - 剪贴板后端自动选择：优先 `wl-clipboard`，其次 `xclip`；可在设置页「微信输入法」标签里切换。
+- **SteamOS 默认既没有 `wl-clipboard` 也没有 `xclip`**：插件会启用内置的 `bin/xclip` 适配器，把拉取到的文本交给 QAM，用现有「复制」链路（Steam 客户端剪贴板）写入。此时只支持 **手机 → Deck**；**Deck → 手机**需要系统里有可读的剪贴板工具（`xclip`/`xsel`/`wl-clipboard`），设置页「环境自检」会显示当前投递方式。
 - Game Mode 下只保证与 X11/Proton 游戏互通；Steam UI（CEF）的剪贴板不受 xclip 影响。
 - 只同步纯文本，图片/文件不支持。
 - 若面板提示「同步组件未安装」，说明安装包缺少 `bin/wxclipd`，请使用 [Releases](https://github.com/nirvanaxuan001/xclip-deck/releases) 里的发布包（见 `bin/README.md`）。
