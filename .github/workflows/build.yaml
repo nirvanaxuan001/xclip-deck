@@ -8,9 +8,6 @@ on:
 permissions:
   contents: write
 
-env:
-  WXCLIPD_REF: d6160d52900bde407ebc457cec525271c668442d
-
 jobs:
   python_tests:
     name: Python tests
@@ -39,28 +36,16 @@ jobs:
           submodules: true
 
       # ---------------------------------------------------------------------
-      # WeType clipboard daemon (see wetype/VENDOR.md)
+      # Bundled WeType clipboard daemon (committed, see wetype/VENDOR.md)
+      # The release artifact must ship exactly the vetted binary: it targets
+      # glibc 2.31 with a statically linked OpenSSL, while rebuilding on
+      # ubuntu-latest would raise the glibc floor to 2.39 + libssl.so.3.
       # ---------------------------------------------------------------------
-      - name: Install wxclipd build dependencies
+      - name: Verify bundled wxclipd
         run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build wxclipd (pinned upstream)
-        run: |
-          git clone https://github.com/YuleBest/wetype-clipboard-sync-linux.git "$RUNNER_TEMP/wetype"
-          cd "$RUNNER_TEMP/wetype"
-          git checkout "$WXCLIPD_REF"
-          cargo build --release --manifest-path wxclipd/Cargo.toml -j 3
-          mkdir -p "$GITHUB_WORKSPACE/bin"
-          cp wxclipd/target/release/wxclipd "$GITHUB_WORKSPACE/bin/wxclipd"
-          strip "$GITHUB_WORKSPACE/bin/wxclipd"
-          chmod 755 "$GITHUB_WORKSPACE/bin/wxclipd"
-          file "$GITHUB_WORKSPACE/bin/wxclipd"
-          (cd "$GITHUB_WORKSPACE/bin" && sha256sum wxclipd > wxclipd.sha256 && cat wxclipd.sha256)
+          test -x bin/wxclipd || (echo "bin/wxclipd missing or not executable" && exit 1)
+          (cd bin && sha256sum -c wxclipd.sha256)
+          file bin/wxclipd
 
       # ---------------------------------------------------------------------
       # Plugin bundle

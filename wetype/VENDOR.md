@@ -25,9 +25,12 @@ supervising the existing MIT daemon.
 glibc symbol versions ≤ 2.30 so it runs on every SteamOS 3.x). Three ways to
 (re)produce it:
 
-- CI artifact: `.github/workflows/wxclipd.yml` (ubuntu-22.04, system OpenSSL).
-- CI release: `.github/workflows/build.yaml` rebuilds it and injects it into the
-  plugin zip before `decky plugin build`, so released ZIPs always contain it.
+- CI artifact: `.github/workflows/wxclipd.yml` (ubuntu-22.04, system OpenSSL) —
+  use it to rebuild and refresh the committed file.
+- CI build/release (`.github/workflows/build.yaml`, `release.yaml`) does **not**
+  rebuild: it verifies `bin/wxclipd` against `bin/wxclipd.sha256` and ships the
+  committed binary, so releases stay on the portable glibc 2.31/static-OpenSSL
+  build instead of inheriting the runner's glibc 2.39 floor.
 - Local Linux: `./tools/build_wxclipd.sh`.
 - Local macOS without Docker: `./tools/build_wxclipd_local.sh` — cross-compiles
   with conda's `zig` + `rust-std-x86_64-unknown-linux-gnu`, glibc baseline

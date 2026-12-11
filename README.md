@@ -155,7 +155,7 @@ python3 -m unittest discover -s test -p 'test_[lw]*.py' -v
 ./tools/build_wxclipd_local.sh    # macOS 无 Docker：conda zig + rust-std 交叉编译
 ```
 
-CI 见 `.github/workflows/`：`build.yaml` 跑测试并打包插件（自动注入 `bin/wxclipd`），`wxclipd.yml` 单独产出二进制，`release.yaml` 负责发版。
+CI 见 `.github/workflows/`：`build.yaml` 跑测试并打包插件（校验并使用仓库内置的 `bin/wxclipd`），`wxclipd.yml` 用于重新构建二进制，`release.yaml` 负责发版。
 
 发版：
 

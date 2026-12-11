@@ -22,12 +22,17 @@ file bin/wxclipd                       # ELF 64-bit ... x86-64
 | --- | --- | --- |
 | Linux | `./tools/build_wxclipd.sh` | straight `cargo build --release` |
 | macOS (no Docker) | `./tools/build_wxclipd_local.sh` | conda `zig` + conda `rust-std` for linux, everything under `./.dbuild`; ~10 min cold |
-| CI | `.github/workflows/wxclipd.yml` | uploads the binary artifact |
-| CI (release) | `.github/workflows/build.yaml` | rebuilds `wxclipd` and injects it into the plugin zip before packaging |
+| CI (artifact) | `.github/workflows/wxclipd.yml` | rebuilds the binary and uploads it, so you can refresh the committed file |
+| CI (build/release) | `.github/workflows/build.yaml`, `release.yaml` | **ship the committed binary as-is** (sha256 verified) — no rebuild, so the released ZIP matches what is in the repo |
 
 The local macOS script needs `conda`, Xcode command line tools and `llvm-ar`
 (Homebrew `llvm`); it downloads `protoc` if missing. All build state stays in
 `./.dbuild` and `./.conda-pkgs`, both git-ignored.
+
+Why CI does not rebuild the binary for releases: `ubuntu-latest` produces a
+binary that needs **glibc 2.39 + libssl.so.3**, while the committed one targets
+**glibc 2.31 with a static OpenSSL** and therefore runs on older SteamOS builds
+too. Package jobs only verify `bin/wxclipd` against `bin/wxclipd.sha256`.
 
 See `../wetype/VENDOR.md` for the pinned upstream revision, licenses and the
 exact runtime flags.

@@ -410,7 +410,7 @@ UI 文案区分：`已拉取新内容` / `服务端暂无新内容` / `同步超
   - `git clone https://github.com/YuleBest/wetype-clipboard-sync-linux --depth 1` 并 **checkout 固定 commit**（`WXCLIPD_REF`，当前 `d6160d5`）
   - `cargo build --release --target x86_64-unknown-linux-musl -j 3`
   - `strip` + `sha256sum` → 上传 artifact；同时写 `bin/wxclipd.sha256`
-- 现有 `.github/workflows/build.yml` 增加一步：构建 wxclipd → 复制到 `bin/wxclipd` → 再跑 `decky plugin build`，这样发布的 zip 自带二进制。
+- `build.yaml` / `release.yaml` 改为**校验并使用仓库内置的 `bin/wxclipd`**（sha256 校验），不再在 CI 重新构建：ubuntu-latest 构建出的二进制需要 glibc 2.39 + libssl.so.3，而仓库里的产物是 glibc 2.31 + 静态 OpenSSL，兼容更老的 SteamOS。
 - 仓库保留 `wetype/VENDOR.md`（来源、commit、许可证、构建方式）。`bin/wxclipd` 已随仓库提交（x86_64 ELF，glibc ≤2.30，OpenSSL 静态链接），因此本地打包也能直接带上它。
 - 本机（macOS，无 Docker）交叉编译已跑通：conda-forge 的 `zig` 做 C 编译器、`rust-std-x86_64-unknown-linux-gnu` 提供目标 std、`llvm-ar/ranlib` 归档、`protoc 29.3` 生成代码，脚本为 `tools/build_wxclipd_local.sh`，产物 glibc 基线 2.31。
 - 许可证：`vendor/wx-ime-sdk` 为 Apache-2.0，需在仓库内附 `THIRD_PARTY.md` 与 LICENSE 副本；`wxclipd` 本体 MIT。

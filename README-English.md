@@ -157,7 +157,7 @@ python3 -m unittest discover -s test -p 'test_[lw]*.py' -v
 ./tools/build_wxclipd_local.sh    # macOS without Docker: conda zig + rust-std cross build
 ```
 
-CI in `.github/workflows/`: `build.yaml` runs the tests and packages the plugin (injecting `bin/wxclipd`), `wxclipd.yml` builds the binary on its own, `release.yaml` publishes releases.
+CI in `.github/workflows/`: `build.yaml` runs the tests and packages the plugin (verifying and shipping the committed `bin/wxclipd`), `wxclipd.yml` rebuilds the binary, `release.yaml` publishes releases.
 
 Cutting a release:
 
