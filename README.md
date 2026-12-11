@@ -94,6 +94,8 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 4. 点击「从 ZIP 安装插件」并选择该 ZIP。
 5. 安装完成后 QAM 中会出现 **XClip Deck**。
 
+> Release 由 CI 在推送 `v*` tag 时自动构建（见 `.github/workflows/release.yaml`）。如果还没有 Release，也可以在 Actions 的 `Build` 运行里下载 `xclip-deck` artifact 临时安装。
+
 > 如果此前装过 **Friendeck**，它和本插件是两个独立插件，建议先卸载旧版，避免同时运行抢占 59271 端口。
 
 ## 快速开始
@@ -153,7 +155,14 @@ python3 -m unittest discover -s test -p 'test_[lw]*.py' -v
 ./tools/build_wxclipd_local.sh    # macOS 无 Docker：conda zig + rust-std 交叉编译
 ```
 
-CI 见 `.github/workflows/`：`build.yaml` 跑测试并打包插件（自动注入 `bin/wxclipd`），`wxclipd.yml` 单独产出二进制。
+CI 见 `.github/workflows/`：`build.yaml` 跑测试并打包插件（自动注入 `bin/wxclipd`），`wxclipd.yml` 单独产出二进制，`release.yaml` 负责发版。
+
+发版：
+
+```sh
+git tag -a v1.0.0 -m "XClip Deck v1.0.0"
+git push origin v1.0.0     # CI 会构建并创建 Release，附件为可安装的 ZIP
+```
 
 ## 许可证
 

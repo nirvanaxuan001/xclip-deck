@@ -1,0 +1,98 @@
+name: Release
+
+# Builds the plugin (with the bundled wxclipd binary) and publishes it as a
+# GitHub Release whenever a v* tag is pushed, e.g.:
+#   git tag v1.0.0 && git push origin v1.0.0
+#
+# The release asset is an installable Decky ZIP:
+#   xclip-deck-v1.0.0.zip  ->  <top-level folder>/plugin.json + main.py + ...
+# Users install it through Decky -> Settings -> Install Plugin from ZIP.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  WXCLIPD_REF: d6160d52900bde407ebc457cec525271c668442d
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # ---------------------------------------------------------------------
+      # WeType clipboard daemon (see wetype/VENDOR.md)
+      # ---------------------------------------------------------------------
+      - name: Install wxclipd build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build wxclipd (pinned upstream)
+        run: |
+          git clone https://github.com/YuleBest/wetype-clipboard-sync-linux.git "$RUNNER_TEMP/wetype"
+          cd "$RUNNER_TEMP/wetype"
+          git checkout "$WXCLIPD_REF"
+          cargo build --release --manifest-path wxclipd/Cargo.toml -j 3
+          mkdir -p "$GITHUB_WORKSPACE/bin"
+          cp wxclipd/target/release/wxclipd "$GITHUB_WORKSPACE/bin/wxclipd"
+          strip "$GITHUB_WORKSPACE/bin/wxclipd"
+          chmod 755 "$GITHUB_WORKSPACE/bin/wxclipd"
+          (cd "$GITHUB_WORKSPACE/bin" && sha256sum wxclipd > wxclipd.sha256 && cat wxclipd.sha256)
+
+      # ---------------------------------------------------------------------
+      # Plugin bundle
+      # ---------------------------------------------------------------------
+      - name: Download Decky CLI
+        run: |
+          mkdir -p cli
+          curl -L -o "$(pwd)/cli/decky" "https://github.com/SteamDeckHomebrew/cli/releases/latest/download/decky-linux-x86_64"
+          chmod +x cli/decky
+
+      - name: Build with Decky CLI
+        run: |
+          sudo mkdir -p /tmp/output
+          sudo $(pwd)/cli/decky plugin build -b -o /tmp/output
+          sudo chown -R $(whoami) /tmp/output
+
+      - name: Repack as an installable ZIP
+        run: |
+          ZIP_FILE=$(ls /tmp/output/*.zip | head -1)
+
+          rm -rf /tmp/unpacked /tmp/repack
+          mkdir -p /tmp/unpacked /tmp/repack/xclip-deck
+
+          unzip -q "$ZIP_FILE" -d /tmp/unpacked
+          SRC_DIR=$(find /tmp/unpacked -mindepth 1 -maxdepth 1 -type d | head -1)
+          cp -R "$SRC_DIR"/* /tmp/repack/xclip-deck
+
+          test -f /tmp/repack/xclip-deck/plugin.json || (echo "plugin.json missing" && exit 1)
+          test -x /tmp/repack/xclip-deck/bin/wxclipd || (echo "bin/wxclipd missing from package" && exit 1)
+
+          cd /tmp/repack
+          zip -qr "/tmp/xclip-deck-${GITHUB_REF_NAME}.zip" xclip-deck
+          ls -lh "/tmp/xclip-deck-${GITHUB_REF_NAME}.zip"
+
+      # ---------------------------------------------------------------------
+      # Publish
+      # ---------------------------------------------------------------------
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "/tmp/xclip-deck-${GITHUB_REF_NAME}.zip" \
+            --title "XClip Deck ${GITHUB_REF_NAME}" \
+            --notes "Install via Decky -> Settings (gear) -> Install Plugin from ZIP. Bundles the wxclipd WeType clipboard daemon (x86_64 Linux); pairing steps are in the README."

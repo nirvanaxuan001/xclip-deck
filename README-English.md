@@ -96,6 +96,8 @@ Notes:
 4. Click **Install Plugin from ZIP** and pick the file.
 5. **XClip Deck** appears in the QAM.
 
+> Releases are built by CI when a `v*` tag is pushed (see `.github/workflows/release.yaml`). If no release exists yet, download the `xclip-deck` artifact from a `Build` run instead.
+
 > If **Friendeck** is still installed, it is a separate plugin. Uninstall it first so both do not fight over port 59271.
 
 ## Quick start
@@ -155,7 +157,14 @@ python3 -m unittest discover -s test -p 'test_[lw]*.py' -v
 ./tools/build_wxclipd_local.sh    # macOS without Docker: conda zig + rust-std cross build
 ```
 
-CI in `.github/workflows/`: `build.yaml` runs the tests and packages the plugin (injecting `bin/wxclipd`), `wxclipd.yml` builds the binary on its own.
+CI in `.github/workflows/`: `build.yaml` runs the tests and packages the plugin (injecting `bin/wxclipd`), `wxclipd.yml` builds the binary on its own, `release.yaml` publishes releases.
+
+Cutting a release:
+
+```sh
+git tag -a v1.0.0 -m "XClip Deck v1.0.0"
+git push origin v1.0.0     # CI builds and creates the Release with an installable ZIP
+```
 
 ## License
 
