@@ -543,6 +543,13 @@ class Plugin:
             self.wetype_last_error = str(e)
             return {"status": "error", "message": str(e)}
 
+    async def wetype_test_delivery(self) -> dict:
+        """Emit a synthetic WeType clipboard event to verify the QAM copy path."""
+        try:
+            return await asyncio.to_thread(wetype_sync.test_delivery, self)
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
     async def wetype_self_check(self) -> dict:
         """Diagnostics: binary, clipboard tools, backend, env, socket."""
         try:

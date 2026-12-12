@@ -1,21 +1,22 @@
 #!/bin/sh
 # xclip-compatible adapter for wxclipd.
 #
-# SteamOS does not ship wl-clipboard or xclip, so wxclipd's backend detection
-# would fail. This shim is prepended to wxclipd's PATH and provides the tiny
+# SteamOS ships neither wl-clipboard nor xclip, so wxclipd's backend detection
+# would fail. This shim is prepended to wxclipd's PATH and implements the tiny
 # xclip subset wxclipd uses:
 #
 #   write: xclip -selection clipboard -i -t UTF8_STRING   (text on stdin)
 #   read:  xclip -selection clipboard -o -t UTF8_STRING
 #
-# It resolves, in order:
+# Sinks, in order (write) / sources (read):
 #   1. a real xclip (/usr/bin/xclip, /usr/local/bin/xclip)
-#   2. xsel (X11)
-#   3. KDE Klipper over qdbus (desktop mode)
-#   4. wl-clipboard (Wayland)
-#   5. no tool at all -> captured text is written to $XCLIPDECK_SHIM_INBOX and the
-#      plugin delivers it to the Steam client clipboard through the QAM UI
-#      (the only copy path that works on a stock SteamOS install).
+#   2. xsel
+#   3. KDE Klipper over qdbus (desktop mode; failure falls through)
+#   4. wl-clipboard
+#   5. a file, handled by the plugin (stock SteamOS: Steam client clipboard)
+#
+# Every invocation is appended to $XCLIPDECK_SHIM_LOG (when set) so the plugin's
+# self check can prove whether wxclipd ever called it.
 #
 # Exit codes: 0 on success, 1 when there is no clipboard content / no sink.
 
@@ -23,6 +24,13 @@ set -u
 
 IN="${XCLIPDECK_SHIM_INBOX:-}"
 OUT="${XCLIPDECK_SHIM_OUTBOX:-}"
+LOG="${XCLIPDECK_SHIM_LOG:-}"
+
+log() {
+    if [ -n "$LOG" ]; then
+        printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true
+    fi
+}
 
 out_mode=0
 for arg in "$@"; do
@@ -32,50 +40,98 @@ for arg in "$@"; do
     esac
 done
 
-# 1) Real xclip (skip ourselves; we live in the plugin's bin/ directory).
+payload=""
+cleanup() {
+    [ -n "$payload" ] && rm -f "$payload" 2>/dev/null
+    return 0
+}
+trap cleanup EXIT INT TERM
+
+if [ "$out_mode" = "0" ]; then
+    payload="$(mktemp "${TMPDIR:-/tmp}/xclipdeck-clip.XXXXXX")" || {
+        log "write failed: mktemp"
+        exit 1
+    }
+    if ! cat > "$payload"; then
+        log "write failed: cannot buffer stdin"
+        exit 1
+    fi
+    bytes=$(wc -c < "$payload" | tr -d ' ')
+    log "write bytes=$bytes args=$*"
+else
+    log "read args=$*"
+fi
+
+# 1) Real xclip (skip ourselves: we live in the plugin's bin/ directory).
 for candidate in /usr/bin/xclip /usr/local/bin/xclip /bin/xclip; do
     if [ -x "$candidate" ] && [ "$candidate" != "$0" ]; then
-        exec "$candidate" "$@"
+        log "using $candidate"
+        if [ "$out_mode" = "1" ]; then
+            exec "$candidate" "$@"
+        fi
+        exec "$candidate" "$@" < "$payload"
     fi
 done
 
 # 2) xsel
 if command -v xsel >/dev/null 2>&1; then
+    log "using xsel"
     if [ "$out_mode" = "1" ]; then
         exec xsel --clipboard --output
     fi
-    exec xsel --clipboard --input
+    exec xsel --clipboard --input < "$payload"
 fi
 
-# 3) Klipper over D-Bus (desktop mode)
+# 3) Klipper over D-Bus; a present qdbus without a running Klipper must fall
+#    through instead of swallowing the text.
 if command -v qdbus >/dev/null 2>&1; then
     if [ "$out_mode" = "1" ]; then
-        exec qdbus org.kde.klipper /klipper getClipboardContents
+        if value="$(qdbus org.kde.klipper /klipper getClipboardContents 2>/dev/null)"; then
+            log "using klipper (read)"
+            printf '%s' "$value"
+            exit 0
+        fi
+        log "klipper read failed, falling through"
+    else
+        if text="$(cat "$payload")" \
+            && qdbus org.kde.klipper /klipper setClipboardContents "$text" >/dev/null 2>&1; then
+            log "using klipper (write)"
+            exit 0
+        fi
+        log "klipper write failed, falling through"
     fi
-    text="$(cat)"
-    exec qdbus org.kde.klipper /klipper setClipboardContents "$text"
 fi
 
 # 4) wl-clipboard
 if [ "$out_mode" = "1" ] && command -v wl-paste >/dev/null 2>&1; then
+    log "using wl-paste"
     exec wl-paste --no-newline
 fi
 if [ "$out_mode" = "0" ] && command -v wl-copy >/dev/null 2>&1; then
-    exec wl-copy --type text/plain
+    log "using wl-copy"
+    exec wl-copy --type text/plain < "$payload"
 fi
 
 # 5) No system tool: hand the text to the plugin through a file.
-[ -n "$IN" ] || exit 1
 if [ "$out_mode" = "1" ]; then
-    [ -n "$OUT" ] && [ -f "$OUT" ] || exit 1
-    exec cat "$OUT"
+    if [ -n "$OUT" ] && [ -f "$OUT" ]; then
+        log "using outbox file"
+        exec cat "$OUT"
+    fi
+    log "read: no sink"
+    exit 1
 fi
 
-tmp="$IN.tmp.$$"
+if [ -z "$IN" ]; then
+    log "write failed: XCLIPDECK_SHIM_INBOX unset"
+    exit 1
+fi
+
 mkdir -p "$(dirname "$IN")" 2>/dev/null || true
-if cat > "$tmp"; then
-    mv -f "$tmp" "$IN"
+if cat "$payload" > "$IN.tmp" && mv -f "$IN.tmp" "$IN"; then
+    log "using inbox file -> $IN"
     exit 0
 fi
-rm -f "$tmp" 2>/dev/null || true
+rm -f "$IN.tmp" 2>/dev/null || true
+log "write failed: cannot write $IN"
 exit 1

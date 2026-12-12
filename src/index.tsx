@@ -58,6 +58,7 @@ const wetypeSyncNow = callable<[], { status: string; message?: string; changed?:
 const wetypeUnbind = callable<[uin: number], { status: string; message?: string }>("wetype_unbind");
 const wetypeRestart = callable<[], { status: string; message?: string }>("wetype_restart");
 const wetypeSelfCheck = callable<[], any>("wetype_self_check");
+const wetypeTestDelivery = callable<[], { status: string; message?: string; text?: string }>("wetype_test_delivery");
 const getWetypeLog = callable<[lines?: number], { status: string; lines?: string[]; message?: string }>("get_wetype_log");
 const setWetypeSettings = callable<[pollInterval: number | null, backend: string | null, deviceName: string | null], WetypeSnapshot>("set_wetype_settings");
 
@@ -630,6 +631,7 @@ const WetypeSettingsTab = () => {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [selfCheck, setSelfCheck] = useState<any>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
 
@@ -700,6 +702,26 @@ const WetypeSettingsTab = () => {
       console.error("WeType self check failed:", error);
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleTestDelivery = async () => {
+    setTesting(true);
+    try {
+      const result = await wetypeTestDelivery();
+      toaster.toast({
+        title: t("wetype.title"),
+        body: result.message || result.text || result.status,
+      });
+      await refresh();
+    } catch (error) {
+      console.error("WeType test delivery failed:", error);
+      toaster.toast({
+        title: t("toasts.settingsFailedTitle"),
+        body: String(error),
+      });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -811,6 +833,11 @@ const WetypeSettingsTab = () => {
             {checking ? t("wetype.settings.checking") : t("wetype.settings.selfCheck")}
           </ButtonItem>
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={testing} onClick={handleTestDelivery}>
+            {testing ? t("wetype.settings.testing") : t("wetype.settings.testDelivery")}
+          </ButtonItem>
+        </PanelSectionRow>
         {selfCheck && (
           <PanelSectionRow>
             <div style={{ fontSize: "12px", color: "#c7d0da", lineHeight: 1.5, wordBreak: "break-word" }}>
@@ -836,6 +863,27 @@ const WetypeSettingsTab = () => {
                 {(selfCheck.tools && selfCheck.tools.xclip) || "-"} · shim:{" "}
                 {(selfCheck.tools && selfCheck.tools.shim) || "-"}
               </div>
+              <div>
+                {t("wetype.settings.inboxStatus", {
+                  status: selfCheck.inbox && selfCheck.inbox.exists
+                    ? `${selfCheck.inbox.size}B @ ${formatSyncClock(selfCheck.inbox.mtime)}`
+                    : t("wetype.settings.inboxMissing"),
+                })}
+              </div>
+              <div>
+                {t("wetype.settings.lastDelivery", {
+                  source: (selfCheck.last_delivery && selfCheck.last_delivery.source) || "-",
+                  chars: String((selfCheck.last_delivery && selfCheck.last_delivery.chars) || 0),
+                })}
+              </div>
+              <div>{t("wetype.settings.pollerAlive", { alive: selfCheck.poller_alive ? "yes" : "no" })}</div>
+              <div>
+                {t("wetype.settings.clipboardState", {
+                  version: String((selfCheck.clipboard && selfCheck.clipboard.version) || "-"),
+                  has: selfCheck.clipboard && selfCheck.clipboard.has_message ? "yes" : "no",
+                  paired: selfCheck.paired ? "yes" : "no",
+                })}
+              </div>
             </div>
           </PanelSectionRow>
         )}
@@ -849,6 +897,24 @@ const WetypeSettingsTab = () => {
             {t("wetype.settings.log")}
           </ButtonItem>
         </PanelSectionRow>
+        {selfCheck && selfCheck.shim_log && selfCheck.shim_log.length > 0 && (
+          <PanelSectionRow>
+            <pre
+              style={{
+                margin: 0,
+                fontSize: "11px",
+                lineHeight: 1.4,
+                color: "#9aa0a6",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                maxHeight: "140px",
+                overflowY: "auto",
+              }}
+            >
+              {selfCheck.shim_log.join("\n")}
+            </pre>
+          </PanelSectionRow>
+        )}
         {logLines.length > 0 && (
           <PanelSectionRow>
             <pre

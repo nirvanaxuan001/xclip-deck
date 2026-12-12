@@ -307,6 +307,8 @@ class AdapterTests(unittest.TestCase):
         # No system clipboard tool here, so the adapter must use the file sink.
         env["PATH"] = "/usr/bin:/bin"
 
+        log_path = os.path.join(self.tmp, "shim.log")
+        env["XCLIPDECK_SHIM_LOG"] = log_path
         write = subprocess.run(
             [shim, "-selection", "clipboard", "-i", "-t", "UTF8_STRING"],
             input="你好 deck".encode("utf-8"),
@@ -314,6 +316,10 @@ class AdapterTests(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(write.returncode, 0, write.stderr)
+        with open(log_path, encoding="utf-8") as log_file:
+            log_text = log_file.read()
+        self.assertIn("write bytes=", log_text)
+        self.assertIn("inbox file", log_text)
         with open(inbox, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "你好 deck")
 
@@ -348,6 +354,17 @@ class AdapterTests(unittest.TestCase):
         with open(self.plugin.text_file_path, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "clipboard text")
         self.assertGreater(self.plugin.wetype_last_sync_at, 0)
+
+
+class TestDeliveryTests(unittest.TestCase):
+    def test_test_delivery_writes_text_and_metadata(self):
+        plugin = make_plugin()
+        result = wetype_sync.test_delivery(plugin)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(plugin.wetype_last_delivery_source, "self-test")
+        self.assertGreater(plugin.wetype_last_delivery_chars, 0)
+        with open(plugin.text_file_path, encoding="utf-8") as handle:
+            self.assertIn("XClip Deck 测试投递", handle.read())
 
 
 class ProcessTests(unittest.TestCase):

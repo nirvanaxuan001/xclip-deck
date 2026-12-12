@@ -123,6 +123,11 @@ def outbox_path(plugin=None):
     return os.path.join(runtime_root(plugin), SHIM_OUTBOX_NAME)
 
 
+def shim_log_path(plugin=None):
+    """Adapter invocation log, so the self check can prove wxclipd called it."""
+    return os.path.join(runtime_root(plugin), "wetype-shim.log")
+
+
 def log_file_path(plugin=None):
     log_dir = getattr(decky, "DECKY_PLUGIN_LOG_DIR", None) or "/tmp"
     try:
@@ -159,6 +164,15 @@ def init_state(plugin):
     )
     plugin.wetype_last_delivered_text = str(
         getattr(plugin, "wetype_last_delivered_text", "") or ""
+    )
+    plugin.wetype_last_delivery_at = float(
+        getattr(plugin, "wetype_last_delivery_at", 0.0) or 0.0
+    )
+    plugin.wetype_last_delivery_source = str(
+        getattr(plugin, "wetype_last_delivery_source", "") or ""
+    )
+    plugin.wetype_last_delivery_chars = int(
+        getattr(plugin, "wetype_last_delivery_chars", 0) or 0
     )
     plugin.wetype_last_error = str(getattr(plugin, "wetype_last_error", "") or "")
     cache = getattr(plugin, "wetype_cache", None)
@@ -397,6 +411,7 @@ def build_env(plugin):
         ),
         "XCLIPDECK_SHIM_INBOX": inbox_path(plugin),
         "XCLIPDECK_SHIM_OUTBOX": outbox_path(plugin),
+        "XCLIPDECK_SHIM_LOG": shim_log_path(plugin),
         "XDG_RUNTIME_DIR": runtime_dir,
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime_dir}/bus",
         "LANG": "C.UTF-8",
@@ -728,6 +743,9 @@ def _deliver_text(plugin, text, source="poll"):
         return False
 
     plugin.wetype_last_sync_at = time.time()
+    plugin.wetype_last_delivery_at = plugin.wetype_last_sync_at
+    plugin.wetype_last_delivery_source = source
+    plugin.wetype_last_delivery_chars = len(text)
     try:
         os.makedirs(os.path.dirname(plugin.text_file_path), exist_ok=True)
         with open(plugin.text_file_path, "w", encoding="utf-8") as text_file:
@@ -1113,6 +1131,31 @@ def snapshot(plugin):
     }
 
 
+def tail_shim_log(plugin=None, lines=12):
+    try:
+        with open(shim_log_path(plugin), "rb") as log_file:
+            log_file.seek(0, os.SEEK_END)
+            size = log_file.tell()
+            log_file.seek(max(0, size - 8192))
+            data = log_file.read().decode("utf-8", "replace")
+        return [line for line in data.splitlines() if line.strip()][-lines:]
+    except OSError:
+        return []
+
+
+def test_delivery(plugin):
+    """Emit a synthetic wetype_text event to verify the QAM copy path."""
+    stamp = time.strftime("%H:%M:%S")
+    text = f"XClip Deck 测试投递 {stamp}"
+    delivered = _deliver_text(plugin, text, "self-test")
+    return {
+        "status": "success" if delivered else "error",
+        "text": text,
+        "emitted": bool(getattr(plugin, "wetype_last_delivery_source", "") == "self-test"),
+        "message": "已发送测试文本，检查剪贴板是否更新" if delivered else "投递失败",
+    }
+
+
 def delivery_mode(plugin):
     """How text reaches the local clipboard (reported in the self check)."""
     tools = clipboard_tools()
@@ -1153,6 +1196,26 @@ def self_check(plugin):
             warnings.append("身份目录尚未初始化，启用后会自动创建")
         else:
             notes.append("身份目录将在首次启用同步时创建")
+    daemon_status = {}
+    if is_running(plugin):
+        try:
+            daemon_status = control_status(plugin)
+        except Exception as status_error:
+            notes.append(f"读取服务端剪贴板状态失败：{status_error}")
+
+    inbox = inbox_path(plugin)
+    try:
+        inbox_stat = os.stat(inbox)
+        inbox_info = {
+            "path": inbox,
+            "exists": True,
+            "mtime": inbox_stat.st_mtime,
+            "size": inbox_stat.st_size,
+        }
+    except OSError:
+        inbox_info = {"path": inbox, "exists": False, "mtime": 0.0, "size": 0}
+
+    poller = getattr(plugin, "wetype_inbox_thread", None)
     if mode == "steam-client":
         notes.append(
             "系统没有剪贴板 CLI，已启用内置 xclip 适配器：拉取到的文本会通过 "
@@ -1171,6 +1234,16 @@ def self_check(plugin):
         "backend": backend,
         "backend_preference": str(getattr(plugin, "wetype_clipboard_backend", "auto")),
         "delivery": mode,
+        "inbox": inbox_info,
+        "poller_alive": bool(poller is not None and poller.is_alive()),
+        "paired": bool(daemon_status.get("paired", False)),
+        "clipboard": daemon_status.get("clipboard") or {},
+        "last_delivery": {
+            "at": float(getattr(plugin, "wetype_last_delivery_at", 0.0) or 0.0),
+            "source": str(getattr(plugin, "wetype_last_delivery_source", "") or ""),
+            "chars": int(getattr(plugin, "wetype_last_delivery_chars", 0) or 0),
+        },
+        "shim_log": tail_shim_log(plugin, 12),
         "env": build_env(plugin),
         "state_dir": state,
         "state_dir_exists": os.path.isdir(state),

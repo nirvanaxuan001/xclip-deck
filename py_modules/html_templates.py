@@ -8534,6 +8534,9 @@ async def handle_wetype_api(request, plugin):
         if action == "self-check":
             return web.json_response(await plugin.wetype_self_check())
 
+        if action == "test-delivery":
+            return web.json_response(await plugin.wetype_test_delivery())
+
         if action == "log":
             requested = request.query.get("lines", data.get("lines", 80))
             return web.json_response(await plugin.get_wetype_log(requested))
