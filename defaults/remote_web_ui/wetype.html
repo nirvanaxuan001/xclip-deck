@@ -3,28 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d1116">
-  <title>微信输入法剪贴板同步</title>
+  <meta name="theme-color" content="#0f1720">
+  <title>XClip Deck · 微信输入法剪贴板</title>
   <style>
     :root {
-      --surface: #0d1116;
-      --surface-container: #111b28;
-      --surface-container-high: #172231;
-      --outline: #2f3b4b;
-      --outline-variant: #4d5a6d;
-      --on-surface: #e8eef7;
-      --on-surface-variant: #9cabbd;
-      --primary: #07c160;
-      --primary-dark: #05a150;
-      --error: #ff8a80;
-      --radius-large: 20px;
-      --radius-medium: 16px;
-      --radius-small: 12px;
-      --space-1: 6px;
-      --space-2: 10px;
-      --space-3: 14px;
-      --space-4: 18px;
-      --space-5: 24px;
+      --bg: #0f1720;
+      --bg-deep: #0a1016;
+      --card: #16202d;
+      --card-hi: #1b2838;
+      --line: #2a475e;
+      --line-soft: rgba(102, 192, 244, 0.16);
+      --text: #c7d5e0;
+      --muted: #8f9fae;
+      --accent: #66c0f4;
+      --accent-strong: #1a9fff;
+      --green: #5ba32b;
+      --error: #e57b7b;
+      --radius: 10px;
       color-scheme: dark;
     }
 
@@ -33,9 +28,10 @@
     html, body {
       margin: 0;
       padding: 0;
-      background: var(--surface);
-      color: var(--on-surface);
-      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(1200px 600px at 50% -10%, #1b2a3a 0%, var(--bg) 45%, var(--bg-deep) 100%);
+      color: var(--text);
+      font-family: "Motiva Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -44,90 +40,94 @@
     .wrap {
       max-width: 620px;
       margin: 0 auto;
-      padding: var(--space-5) var(--space-4) 48px;
+      padding: 22px 16px 48px;
       display: flex;
       flex-direction: column;
-      gap: var(--space-3);
+      gap: 12px;
     }
 
-    header.brand {
+    .hero {
       display: flex;
       align-items: center;
-      gap: var(--space-3);
-      padding: var(--space-2) 0 var(--space-1);
+      gap: 12px;
+      padding: 4px 2px 10px;
     }
 
-    .brand-mark {
-      width: 44px;
-      height: 44px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, var(--primary), #0a9f56);
+    .mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: linear-gradient(160deg, #2a475e, #1b2838);
+      border: 1px solid var(--line);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 20px;
+      font-size: 18px;
       font-weight: 700;
-      color: #06231a;
+      color: var(--accent);
       flex: 0 0 auto;
     }
 
-    .brand h1 {
+    .hero-text h1 {
       margin: 0;
-      font-size: 1.15rem;
-      font-weight: 700;
+      font-size: 1.12rem;
+      font-weight: 600;
       letter-spacing: 0.2px;
+      color: #e6eef6;
     }
 
-    .brand p {
-      margin: 2px 0 0;
+    .hero-text p {
+      margin: 3px 0 0;
       font-size: 0.78rem;
-      color: var(--on-surface-variant);
+      color: var(--muted);
     }
 
     .card {
-      background: var(--surface-container);
-      border: 1px solid var(--outline);
-      border-radius: var(--radius-medium);
-      padding: var(--space-4);
-      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+      background: linear-gradient(180deg, var(--card-hi), var(--card));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
     }
 
     .card h2 {
-      margin: 0 0 var(--space-2);
-      font-size: 0.95rem;
+      margin: 0 0 10px;
+      font-size: 0.86rem;
       font-weight: 600;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--accent);
+      opacity: 0.9;
     }
 
     .row {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: var(--space-2);
-      padding: 7px 0;
-      border-bottom: 1px dashed rgba(77, 90, 109, 0.35);
-      font-size: 0.88rem;
+      gap: 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(42, 71, 94, 0.45);
+      font-size: 0.9rem;
     }
 
-    .row:last-child { border-bottom: none; }
-
-    .row span { color: var(--on-surface-variant); }
-
-    .row strong {
-      font-weight: 600;
-      text-align: right;
-      word-break: break-word;
-    }
+    .row:last-of-type { border-bottom: none; }
+    .row span { color: var(--muted); }
+    .row strong { font-weight: 600; text-align: right; word-break: break-word; color: #dbe7f1; }
 
     .hint {
-      margin: var(--space-2) 0 0;
-      font-size: 0.8rem;
-      line-height: 1.5;
-      color: var(--on-surface-variant);
+      margin: 10px 0 0;
+      font-size: 0.78rem;
+      line-height: 1.55;
+      color: var(--muted);
     }
 
     .error {
-      margin: var(--space-2) 0 0;
-      font-size: 0.8rem;
+      margin: 10px 0 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(229, 123, 123, 0.08);
+      border: 1px solid rgba(229, 123, 123, 0.25);
+      font-size: 0.78rem;
       line-height: 1.5;
       color: var(--error);
       word-break: break-word;
@@ -136,59 +136,65 @@
 
     input[type="text"], input[inputmode="numeric"] {
       width: 100%;
-      margin-top: var(--space-2);
+      margin-top: 10px;
       padding: 12px 14px;
-      font-size: 1.25rem;
-      letter-spacing: 0.4em;
+      font-size: 1.3rem;
+      letter-spacing: 0.42em;
       text-align: center;
-      color: var(--on-surface);
-      background: var(--surface-container-high);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--radius-small);
+      color: #e6eef6;
+      background: #0b131b;
+      border: 1px solid var(--line);
+      border-radius: 8px;
       outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
 
-    input:focus { border-color: var(--primary); }
+    input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(102, 192, 244, 0.14);
+    }
 
     button {
       width: 100%;
-      min-height: 46px;
-      margin-top: var(--space-3);
+      min-height: 44px;
+      margin-top: 12px;
       padding: 0 18px;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
       font-weight: 600;
-      color: var(--on-surface);
-      background: var(--surface-container-high);
-      border: 1px solid var(--outline-variant);
-      border-radius: 999px;
+      color: var(--text);
+      background: #1f3444;
+      border: 1px solid var(--line);
+      border-radius: 8px;
       cursor: pointer;
-      transition: background 0.15s ease, opacity 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
     }
 
-    button:hover { background: #1f2b3c; }
-    button:active { background: #26344a; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:hover { background: #26404f; border-color: #3d6a86; }
+    button:active { background: #2d4a5c; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     button.primary {
-      background: var(--primary);
-      border-color: var(--primary);
-      color: #04231a;
-      border-radius: var(--radius-medium);
+      color: #06121a;
+      background: linear-gradient(180deg, #7fd0ff, #3ba7e8);
+      border-color: #1a9fff;
+      border-radius: 8px;
     }
 
-    button.primary:hover { background: var(--primary-dark); }
-    button.primary:active { background: #048a45; }
+    button.primary:hover { background: linear-gradient(180deg, #9adcff, #4bb5f5); }
+    button.primary:active { background: linear-gradient(180deg, #6cc6ff, #2f9ada); }
 
     button.danger {
-      color: var(--error);
-      border-color: rgba(255, 138, 128, 0.4);
-      background: transparent;
-      min-height: 36px;
       width: auto;
+      min-height: 32px;
       margin-top: 0;
-      padding: 0 16px;
-      font-size: 0.8rem;
+      padding: 0 14px;
+      font-size: 0.76rem;
+      color: var(--error);
+      background: transparent;
+      border-color: rgba(229, 123, 123, 0.35);
     }
+
+    button.danger:hover { background: rgba(229, 123, 123, 0.1); }
 
     ul.devices {
       list-style: none;
@@ -196,67 +202,72 @@
       padding: 0;
       display: flex;
       flex-direction: column;
-      gap: var(--space-2);
+      gap: 8px;
     }
 
     ul.devices li {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: var(--space-2);
+      gap: 12px;
       padding: 10px 12px;
-      background: var(--surface-container-high);
-      border: 1px solid var(--outline);
-      border-radius: var(--radius-small);
+      background: rgba(11, 19, 27, 0.65);
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
       font-size: 0.88rem;
     }
 
     ul.devices li.empty {
       justify-content: center;
-      color: var(--on-surface-variant);
+      color: var(--muted);
       border-style: dashed;
     }
 
+    .device-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .device-name .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(91, 163, 43, 0.7);
+      flex: 0 0 auto;
+    }
+
+    .device-name span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     footer {
-      margin-top: var(--space-4);
+      margin-top: 6px;
       font-size: 0.72rem;
       line-height: 1.6;
-      color: var(--on-surface-variant);
+      color: var(--muted);
       text-align: center;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 0.72rem;
-      background: rgba(7, 193, 96, 0.14);
-      color: #6ee7a8;
-      border: 1px solid rgba(7, 193, 96, 0.3);
-    }
-
-    .pill.warn {
-      background: rgba(255, 138, 128, 0.12);
-      color: var(--error);
-      border-color: rgba(255, 138, 128, 0.3);
+      opacity: 0.85;
     }
 
     .hidden { display: none !important; }
 
-    body.embed .wrap { padding-top: var(--space-3); }
-    body.embed header.brand { display: none; }
+    body.embed .wrap { padding-top: 14px; }
+    body.embed .hero { display: none; }
     body.embed footer { display: none; }
   </style>
 </head>
 <body>
   <main class="wrap">
-    <header class="brand">
-      <div class="brand-mark">微</div>
-      <div>
+    <header class="hero">
+      <div class="mark">微</div>
+      <div class="hero-text">
         <h1>微信输入法剪贴板</h1>
-        <p>手机与 Steam Deck 跨设备粘贴</p>
+        <p>手机 ⇄ Steam Deck 跨设备粘贴</p>
       </div>
     </header>
 

@@ -174,6 +174,9 @@ def init_state(plugin):
     plugin.wetype_last_delivery_chars = int(
         getattr(plugin, "wetype_last_delivery_chars", 0) or 0
     )
+    plugin.wetype_last_paired = bool(getattr(plugin, "wetype_last_paired", False))
+    plugin.wetype_last_devices = list(getattr(plugin, "wetype_last_devices", []) or [])
+    plugin.wetype_last_local = dict(getattr(plugin, "wetype_last_local", {}) or {})
     plugin.wetype_last_error = str(getattr(plugin, "wetype_last_error", "") or "")
     cache = getattr(plugin, "wetype_cache", None)
     if not isinstance(cache, dict):
@@ -299,6 +302,11 @@ def refresh_cache(plugin, force=True, ttl=STATUS_CACHE_TTL):
     cache["status"] = status_payload
     cache["devices"] = devices
     cache["error"] = ""
+    # Keep the last successful view so a daemon outage never looks like
+    # "unpaired" (which would pop the pairing UI back up).
+    plugin.wetype_last_paired = bool(status_payload.get("paired", False))
+    plugin.wetype_last_devices = devices
+    plugin.wetype_last_local = dict(status_payload.get("local") or {})
     return cache
 
 
@@ -1082,10 +1090,17 @@ def snapshot(plugin):
     cached_status = cache.get("status") or {}
     cache_fresh = bool(cached_status) and cache_age <= STATUS_CACHE_TTL * 2
 
-    local = dict(cached_status.get("local") or {})
+    local = dict(cached_status.get("local") or {}) or dict(
+        getattr(plugin, "wetype_last_local", {}) or {}
+    )
     clipboard = dict(cached_status.get("clipboard") or {})
-    devices = list(cache.get("devices") or []) if cache_fresh else []
-    paired = bool(cached_status.get("paired", False)) if cache_fresh else False
+    devices = list(cache.get("devices") or [])
+    if not devices:
+        devices = list(getattr(plugin, "wetype_last_devices", []) or [])
+    if cached_status:
+        paired = bool(cached_status.get("paired", False))
+    else:
+        paired = bool(getattr(plugin, "wetype_last_paired", False))
     status_error = str(cache.get("error") or "")
 
     if not available:
@@ -1127,6 +1142,8 @@ def snapshot(plugin):
         "binary_path": binary,
         "restart_attempts": int(getattr(plugin, "wetype_restart_attempts", 0) or 0),
         "cache_age_seconds": int(cache_age),
+        "status_known": bool(cached_status),
+        "stale": bool(cached_status) and not cache_fresh,
         "log_tail": tail_log(plugin, 6) if daemon_state == "error" else [],
     }
 

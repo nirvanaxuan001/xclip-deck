@@ -94,8 +94,14 @@
     }
     devices.forEach(function (device) {
       var item = document.createElement("li");
-      var label = document.createElement("span");
-      label.textContent = device.name || ("设备 " + device.uin);
+      var label = document.createElement("div");
+      label.className = "device-name";
+      var dot = document.createElement("i");
+      dot.className = "dot";
+      var name = document.createElement("span");
+      name.textContent = device.name || ("设备 " + device.uin);
+      label.appendChild(dot);
+      label.appendChild(name);
       var button = document.createElement("button");
       button.className = "danger";
       button.type = "button";

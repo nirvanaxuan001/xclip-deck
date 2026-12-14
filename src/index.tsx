@@ -346,6 +346,9 @@ const WetypeStatusLine = ({ snapshot, t }: { snapshot: WetypeSnapshot; t: any })
       </>
     );
   }
+  if (snapshot.paired) {
+    return <>{t("wetype.status.errorPaired", { count: devices.length })}</>;
+  }
   return <>{t("wetype.status.error")}</>;
 };
 
@@ -358,7 +361,14 @@ const WetypePanel = () => {
   const mountedRef = useRef(true);
 
   const applySnapshot = (next: WetypeSnapshot | null) => {
-    if (next && mountedRef.current) {
+    // A transient RPC failure must not reset the toggle/pairing UI: only apply
+    // snapshots that carry the full status shape.
+    if (
+      next &&
+      next.status === "success" &&
+      typeof next.available === "boolean" &&
+      mountedRef.current
+    ) {
       setSnapshot(next);
     }
   };
@@ -562,7 +572,10 @@ const WetypePanel = () => {
         </PanelSectionRow>
       )}
 
-      {available && enabled && !snapshot.paired && (
+      {available &&
+        enabled &&
+        snapshot.paired === false &&
+        snapshot.daemon === "running" && (
         <>
           <PanelSectionRow>
             <div style={{ fontSize: "12px", color: "#9aa0a6", lineHeight: 1.4 }}>
@@ -636,7 +649,9 @@ const WetypeSettingsTab = () => {
   const [logLines, setLogLines] = useState<string[]>([]);
 
   const applySnapshot = (next: WetypeSnapshot | null) => {
-    if (!next) return;
+    if (!next || next.status !== "success" || typeof next.available !== "boolean") {
+      return;
+    }
     setSnapshot(next);
     if (next.poll_interval !== undefined) setPollInterval(String(next.poll_interval));
     if (next.backend_preference !== undefined) setBackend(next.backend_preference);

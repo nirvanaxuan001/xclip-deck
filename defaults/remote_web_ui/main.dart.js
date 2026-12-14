@@ -100921,7 +100921,7 @@ if(n==null)n=j}else n=p
 m=A.ci(14)
 if(o){p=k.q
 j=p==null?j:p}else j=p
-return new A.DR(new A.B2(this.c,l),new A.ai4(),"FriendDeck",A.uw(B.al,B.m,new A.r8(l,h,l,l,0,l,new A.cG(s,B.z)),k,A.aXd(new A.ia(4,q,new A.aO(n,1,B.u,-1)),l,l,new A.ia(4,m,new A.aO(j,1,B.u,-1)),r,!0,new A.ia(4,A.ci(14),new A.aO(k.b.bB(0.8),1,B.u,-1))),B.m,i,!0),B.a5H,new A.ai5(),B.a3O,!1,l)}}
+return new A.DR(new A.B2(this.c,l),new A.ai4(),"XClip Deck",A.uw(B.al,B.m,new A.r8(l,h,l,l,0,l,new A.cG(s,B.z)),k,A.aXd(new A.ia(4,q,new A.aO(n,1,B.u,-1)),l,l,new A.ia(4,m,new A.aO(j,1,B.u,-1)),r,!0,new A.ia(4,A.ci(14),new A.aO(k.b.bB(0.8),1,B.u,-1))),B.m,i,!0),B.a5H,new A.ai5(),B.a3O,!1,l)}}
 A.ai4.prototype={
 $2(a,b){return b==null?B.aq:b},
 $S:44}
@@ -101818,7 +101818,7 @@ s=t.F
 r=A.b([new A.cV(0,B.bq,B.m.bB(0.42),B.aaK,30)],s)
 s=A.lI(i,A.ka(A.hr(B.afp,new A.bW(i,i,i,i,A.b([new A.cV(40,B.bq,f.b.bB(0.18),B.h,120)],s),i,B.eD),B.bh),!0,i),i,i,i,-30,-80,i)
 q=A.M(a).ok.e
-q=A.a5("FriendDeck",i,i,i,q==null?i:q.axm(B.d9,0.4),i,i)
+q=A.a5("XClip Deck",i,i,i,q==null?i:q.axm(B.d9,0.4),i,i)
 p=g.a
 o=B.b.C(p.gH().toLowerCase(),h)?"Steamdeck\u7684\u597d\u5e2e\u624b":u.r
 n=A.M(a).ok.z
@@ -101831,7 +101831,7 @@ l=e.$2(B.nA,B.b.C(p.gH().toLowerCase(),h)?"\u6587\u4ef6\u7ba1\u7406":"File Manag
 k=e.$2(B.nx,B.b.C(p.gH().toLowerCase(),h)?"\u5a92\u4f53\u7ba1\u7406":"Media Manager")
 j=t.p
 return A.hr(A.eL(B.bp,A.b([s,new A.b_(B.U7,A.cn(A.b([q,B.lc,n,B.afw,o,A.ay7(A.b([m,l,k,e.$2(B.nz,B.b.C(p.gH().toLowerCase(),h)?"\u6587\u672c\u4f20\u8f93":"Text Transfer")],j),8,8)],j),B.bM,B.V),i)],j),B.F,B.bv),new A.bW(i,i,c,d,r,B.Xu,B.X),B.bh)},
-P(a5){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e=this,d=null,c="zh",b="FriendDeck",a="\u7aef\u53e3\u8bbe\u7f6e",a0="Port settings",a1="Steamdeck\u7684\u597d\u5e2e\u624b",a2=u.r,a3=A.bc(a5),a4=A.bR(a5,B.cW,t.l).w.a.a>=1100
+P(a5){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e=this,d=null,c="zh",b="XClip Deck",a="\u7aef\u53e3\u8bbe\u7f6e",a0="Port settings",a1="Steamdeck\u7684\u597d\u5e2e\u624b",a2=u.r,a3=A.bc(a5),a4=A.bR(a5,B.cW,t.l).w.a.a>=1100
 if(e.cx==null){s=A.bc(a5)
 r=e.d
 r===$&&A.a()
