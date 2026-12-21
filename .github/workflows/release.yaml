@@ -78,7 +78,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
             "/tmp/xclip-deck-${GITHUB_REF_NAME}.zip" \
             --title "XClip Deck ${GITHUB_REF_NAME}" \
             --notes "Install via Decky -> Settings (gear) -> Install Plugin from ZIP. Bundles the wxclipd WeType clipboard daemon (x86_64 Linux); pairing steps are in the README."
