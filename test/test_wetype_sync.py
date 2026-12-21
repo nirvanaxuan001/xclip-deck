@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import _support  # noqa: E402,F401  (stub decky + sys.path bootstrap)
 
@@ -209,7 +210,8 @@ class SnapshotTests(unittest.TestCase):
 
     def test_self_check_reports_adapter_mode(self):
         self.plugin.wetype_binary_path = "/bin/echo"
-        report = wetype_sync.self_check(self.plugin)
+        with patch.object(wetype_sync, "_which", return_value=None):
+            report = wetype_sync.self_check(self.plugin)
         # No wl-clipboard/xclip/xsel/klipper: the bundled adapter delivers text
         # through the Steam client clipboard, so x11 stays available.
         self.assertEqual(report["backend"], "x11")

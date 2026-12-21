@@ -218,7 +218,7 @@ class Plugin:
         
         # Stop watchdog thread first
         try:
-            server_manager.stop_watchdog(self)
+            await asyncio.to_thread(server_manager.stop_watchdog, self)
             decky.logger.info("Stopped watchdog health monitor")
         except Exception as e:
             decky.logger.error(f"Error stopping watchdog: {e}")
@@ -367,27 +367,7 @@ class Plugin:
             if port < 1 or port > 65535:
                 return {"status": "error", "message": "端口范围应为 1-65535"}
 
-            if port == self.server_port:
-                await server_manager.save_settings(self)
-                return {"status": "success", "port": self.server_port}
-
-            if self.server_running:
-                await server_manager.stop_server(self)
-                if utils.is_port_in_use(port):
-                    return {"status": "error", "message": "端口已被占用"}
-
-                self.server_port = port
-                start_result = await server_manager.start_server(self, port)
-                if start_result.get("status") == "success":
-                    return {"status": "success", "port": port}
-                return {"status": "error", "message": start_result.get("message", "端口更新失败")}
-
-            if utils.is_port_in_use(port):
-                return {"status": "error", "message": "端口已被占用"}
-
-            self.server_port = port
-            await server_manager.save_settings(self)
-            return {"status": "success", "port": port}
+            return await server_lifecycle.change_port(self, port)
         except Exception as e:
             return {"status": "error", "message": str(e)}
 

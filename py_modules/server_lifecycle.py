@@ -117,7 +117,7 @@ async def probe_service(plugin, port=None):
     healthy = False
     if port_open:
         healthy = await asyncio.to_thread(_healthy_sync, port)
-    return port_open, healthy
+    return port_open, healthy and _thread_alive(plugin) and _owns_listener(plugin)
 
 
 def _thread_alive(plugin):
@@ -236,37 +236,9 @@ def _cancel_pending_tasks(loop):
         config.logger.debug(f"Task cancellation during shutdown failed: {cancel_error}")
 
 
-async def _cleanup_runner_on_server_loop(plugin):
-    """Executor for the server loop: close site + runner and drop the socket."""
-    runner = getattr(plugin, "runner", None)
-    if runner is None:
-        return
-    try:
-        await asyncio.wait_for(runner.cleanup(), _CLEANUP_TIMEOUT)
-        config.logger.info("HTTP runner cleaned up on server loop")
-    except asyncio.TimeoutError:
-        config.logger.warning("HTTP runner cleanup timed out on server loop")
-    except Exception as cleanup_error:
-        config.logger.warning(f"HTTP runner cleanup failed on server loop: {cleanup_error}")
-
-
-# =============================================================================
-# Start
-# =============================================================================
-
 async def start_server_async(plugin):
     """Create the aiohttp app and bind the listening socket on the current loop."""
-    # A runner from a previous (dead) loop must never be reused.
-    previous_runner = getattr(plugin, "runner", None)
-    if previous_runner is not None:
-        try:
-            await asyncio.wait_for(previous_runner.cleanup(), _CLEANUP_TIMEOUT)
-        except Exception as cleanup_error:
-            config.logger.debug(f"Ignoring stale runner cleanup error: {cleanup_error}")
-        plugin.runner = None
-        plugin.site = None
-        plugin.server_sockets = []
-
+    generation = plugin.server_generation
     server_manager = _server_manager()
 
     app = web.Application(
@@ -288,6 +260,10 @@ async def start_server_async(plugin):
             pass
         raise
 
+    if generation != plugin.server_generation:
+        await runner.cleanup()
+        return None
+
     plugin.app = app
     plugin.runner = runner
     plugin.site = site
@@ -295,6 +271,7 @@ async def start_server_async(plugin):
     plugin.server_running = True
     plugin.server_started_ts = time.time()
     config.logger.info(f"HTTP server started on {plugin.server_host}:{plugin.server_port}")
+    return runner
 
 
 def start_server_thread(plugin):
@@ -307,19 +284,20 @@ def start_server_thread(plugin):
     asyncio.set_event_loop(loop)
     plugin.server_loop = loop
 
+    runner = None
     try:
-        loop.run_until_complete(start_server_async(plugin))
+        runner = loop.run_until_complete(start_server_async(plugin))
         if not stop_event.is_set():
             loop.run_until_complete(_wait_for_stop_event(stop_event))
     except Exception as thread_error:
         config.logger.error(f"Server thread error: {thread_error}")
-        plugin.last_error = str(thread_error)
-        plugin.server_running = False
+        if plugin.server_generation == generation:
+            plugin.last_error = str(thread_error)
+            plugin.server_running = False
     finally:
         # Critical ordering: close the listening socket *on this loop* before
         # closing the loop.  Otherwise the port stays bound forever.
         try:
-            runner = getattr(plugin, "runner", None)
             if runner is not None:
                 loop.run_until_complete(
                     asyncio.wait_for(runner.cleanup(), _CLEANUP_TIMEOUT)
@@ -332,8 +310,8 @@ def start_server_thread(plugin):
                 loop.close()
             except Exception as loop_close_error:
                 config.logger.debug(f"Loop close failed: {loop_close_error}")
-            plugin.server_sockets = []
             if int(getattr(plugin, "server_generation", 0)) == generation:
+                plugin.server_sockets = []
                 plugin.server_loop = None
                 plugin.runner = None
                 plugin.site = None
@@ -345,7 +323,8 @@ def start_server_thread(plugin):
 async def _wait_for_healthy(plugin, port, timeout):
     deadline = time.monotonic() + max(1.0, float(timeout))
     while time.monotonic() < deadline:
-        if await asyncio.to_thread(_healthy_sync, port, _STARTUP_HEALTH_TIMEOUT):
+        if (await asyncio.to_thread(_healthy_sync, port, _STARTUP_HEALTH_TIMEOUT)
+                and _thread_alive(plugin) and _owns_listener(plugin)):
             return True
         await asyncio.sleep(0.2)
     return False
@@ -357,8 +336,8 @@ def _describe_start_failure(plugin, port, port_open):
         if pid == os.getpid():
             return f"端口 {port} 被当前进程内的残留监听占用（无 HTTP 响应），请重试"
         return f"端口 {port} 被其它进程占用 (pid {pid})"
-    if port_open and not _healthy_sync(port, 0.5):
-        return f"端口 {port} 已被占用但 HTTP 无响应（无法确定占用进程）"
+    if port_open:
+        return f"端口 {port} 已被占用（无法确定占用进程）"
     return f"服务器在超时时间内未就绪（端口 {port}）"
 
 
@@ -488,24 +467,12 @@ async def _stop_unlocked(plugin, write_switch=True, force=False):
         except Exception:
             pass
 
-    # 1) Ask the server loop to run its own cleanup.
-    runner = getattr(plugin, "runner", None)
-    loop = getattr(plugin, "server_loop", None)
+    # The server thread alone cleans up its runner after the stop event.
     if force:
         try:
             await asyncio.to_thread(force_close_server_sockets, plugin)
         except Exception as force_error:
             config.logger.debug(f"Pre-emptive socket close failed: {force_error}")
-    if runner is not None and loop is not None and loop.is_running():
-        try:
-            future = asyncio.run_coroutine_threadsafe(
-                _cleanup_runner_on_server_loop(plugin), loop
-            )
-            await asyncio.wait_for(asyncio.wrap_future(future), _CLEANUP_TIMEOUT + 1.0)
-        except asyncio.TimeoutError:
-            config.logger.warning("Server-loop cleanup did not finish in time")
-        except Exception as cleanup_error:
-            config.logger.warning(f"Server-loop cleanup request failed: {cleanup_error}")
 
     # 2) Wait for the thread to exit (join happens off the main loop).
     thread = getattr(plugin, "server_thread", None)
@@ -529,6 +496,9 @@ async def _stop_unlocked(plugin, write_switch=True, force=False):
         pass
 
     if released:
+        # Invalidate a stalled thread before detaching its handles.
+        if _thread_alive(plugin):
+            plugin.server_generation += 1
         plugin.server_thread = None
         plugin.server_stop_event = None
         plugin.server_loop = None
@@ -566,12 +536,49 @@ async def stop_server(plugin):
 # Restart
 # =============================================================================
 
-async def restart_server(plugin, port=None):
+async def change_port(plugin, port):
+    """Serialize the port switch with manual and watchdog restarts."""
+    async def _factory():
+        async with _get_lock(plugin):
+            previous = plugin.server_port
+            if port == previous:
+                await _persist(plugin)
+                return {"status": "success", "port": port}
+            if await asyncio.to_thread(_port_open_sync, port):
+                return {"status": "error", "message": "端口已被占用"}
+            if plugin.server_running or _thread_alive(plugin):
+                stopped = await _stop_unlocked(plugin, write_switch=False)
+                if stopped["status"] != "success":
+                    return stopped
+                result = await _start_unlocked(plugin, port)
+                if result["status"] != "success":
+                    # The port may have been taken between probe and bind.
+                    restored = await _start_unlocked(plugin, previous)
+                    if restored["status"] != "success":
+                        result["message"] += "；原端口恢复失败：" + restored["message"]
+                    return result
+            else:
+                plugin.server_port = port
+                await _persist(plugin)
+            return {"status": "success", "port": port}
+
+    return await run_on_main_loop(plugin, _factory)
+
+
+async def restart_server(plugin, port=None, *, watchdog_event=None):
     """Force stop (if needed) and start again, serialised on the main loop."""
 
     async def _factory():
         async with _get_lock(plugin):
+            if watchdog_event is not None and (
+                watchdog_event.is_set() or not plugin.server_desired
+                or port != plugin.server_port
+                or (await probe_service(plugin, port))[1]
+            ):
+                return {"status": "skipped"}
             await _stop_unlocked(plugin, write_switch=False, force=True)
+            if watchdog_event is not None and (watchdog_event.is_set() or not plugin.server_desired):
+                return {"status": "skipped"}
             return await _start_unlocked(plugin, port or plugin.server_port)
 
     return await run_on_main_loop(plugin, _factory)
@@ -683,7 +690,11 @@ def start_watchdog(plugin):
                     port_open = _port_open_sync(port)
                     healthy = _healthy_sync(port) if port_open else False
 
-                    if healthy:
+                    if stop_event.is_set():
+                        break
+                    if desired != plugin.server_desired or port != plugin.server_port:
+                        continue
+                    if healthy and _thread_alive(plugin) and _owns_listener(plugin):
                         if plugin._wd_failures or plugin._wd_attempts:
                             config.logger.info(
                                 "Watchdog: service healthy again, resetting counters"
@@ -715,14 +726,14 @@ def start_watchdog(plugin):
                             )
                             try:
                                 result = watchdog_loop.run_until_complete(
-                                    restart_server(plugin, port)
+                                    restart_server(plugin, port, watchdog_event=stop_event)
                                 )
                                 if result.get("status") == "success":
                                     plugin._wd_attempts = 0
                                     plugin._wd_failures = 0
                                     plugin._wd_next_retry = 0.0
                                     config.logger.info("Watchdog: restart succeeded")
-                                else:
+                                elif result.get("status") != "skipped":
                                     plugin.last_error = result.get("message", "重启失败")
                                     config.logger.error(
                                         f"Watchdog: restart failed: {plugin.last_error}"

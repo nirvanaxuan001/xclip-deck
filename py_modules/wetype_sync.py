@@ -1293,8 +1293,8 @@ async def on_plugin_start(plugin):
 
 
 async def on_plugin_stop(plugin):
-    stop_watchdog(plugin)
+    await asyncio.to_thread(stop_watchdog, plugin)
     try:
-        stop_daemon(plugin, reason="plugin_unload")
+        await asyncio.to_thread(stop_daemon, plugin, reason="plugin_unload")
     except Exception as stop_error:
         config.logger.error(f"Failed to stop WeType daemon: {stop_error}")

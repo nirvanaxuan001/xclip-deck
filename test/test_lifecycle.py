@@ -189,7 +189,10 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(loop)
 
         # Block the server loop the way a hung subprocess used to.
-        loop.call_soon_threadsafe(time.sleep, 20)
+        old_thread = self.plugin.server_thread
+        resume = threading.Event()
+        self.addCleanup(resume.set)
+        loop.call_soon_threadsafe(resume.wait, 30)
         await asyncio.sleep(0.3)
         self.assertFalse(
             get_json_safe(self.port, "/api/health"),
@@ -202,6 +205,52 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         restart = await server_lifecycle.start_server(self.plugin, self.port)
         self.assertEqual(restart["status"], "success", restart)
+
+        sockets = list(self.plugin.server_sockets)
+        self.assertTrue(sockets)
+        resume.set()
+        await asyncio.to_thread(old_thread.join, 6)
+        self.assertFalse(old_thread.is_alive())
+        self.assertEqual(self.plugin.server_sockets, sockets)
+        self.assertTrue(get_json_safe(self.port, "/api/health"))
+
+    async def test_stale_watchdog_cannot_undo_stop_or_restart_healthy_service(self):
+        event = threading.Event()
+        await server_lifecycle.start_server(self.plugin, self.port)
+        thread = self.plugin.server_thread
+        result = await server_lifecycle.restart_server(self.plugin, self.port, watchdog_event=event)
+        self.assertEqual(result["status"], "skipped")
+        self.assertIs(self.plugin.server_thread, thread)
+        await server_lifecycle.stop_server(self.plugin)
+        result = await server_lifecycle.restart_server(self.plugin, self.port, watchdog_event=event)
+        self.assertEqual(result["status"], "skipped")
+        self.assertFalse(port_open(self.port))
+
+    async def test_port_change_preserves_service_on_conflict(self):
+        await server_lifecycle.start_server(self.plugin, self.port)
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            target = busy.getsockname()[1]
+            result = await self.plugin.set_server_port(target)
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(self.plugin.server_port, self.port)
+            self.assertTrue(get_json_safe(self.port, "/api/health"))
+        result = await self.plugin.set_server_port(target)
+        self.assertEqual(result["status"], "success", result)
+        self.assertFalse(port_open(self.port))
+        self.assertTrue(get_json_safe(target, "/api/health"))
+
+    async def test_other_healthy_instance_is_not_ours(self):
+        await server_lifecycle.start_server(self.plugin, self.port)
+        other = make_plugin(self.port)
+        server_lifecycle.init_lifecycle(other)
+        status = await server_lifecycle.get_server_status(other)
+        self.assertTrue(status["port_in_use"])
+        self.assertFalse(status["running"])
+        result = await server_lifecycle.start_server(other, self.port)
+        self.assertEqual(result["status"], "error")
+        self.assertTrue(get_json_safe(self.port, "/api/health"))
 
     async def test_start_from_foreign_thread(self):
         result = {}
