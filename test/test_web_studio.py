@@ -91,3 +91,25 @@ class StudioTests(AioHTTPTestCase):
         with patch.object(studio.shutil, "disk_usage", return_value=SimpleNamespace(free=100)):
             self.assertEqual((await self.post("start", fps=30, audio=True)).status, 400)
         self.assertIsNone(self.unit.proc)
+
+class BridgeTests(AioHTTPTestCase):
+    async def get_application(self):
+        import bridge_check
+        plugin = SimpleNamespace(data_dir=_support.WORK_DIR)
+        plugin.studio = studio.Studio(plugin)
+        self.unit = plugin.studio
+        app = web.Application()
+        app["plugin_state"] = plugin
+        app.router.add_post("/api/studio/bridge", bridge_check.handle)
+        return app
+
+    async def test_reject_before_network(self):
+        headers = {"X-XClip": "1"}
+        path = "/api/studio/bridge"
+        with patch("bridge_check.ClientSession") as session:
+            self.assertEqual((await self.client.post(path, headers=headers, json="a"*64)).status, 401)
+            headers["Cookie"] = "xcd=" + self.unit.pair(self.unit.local("pair")["code"])
+            for bad in ["http://example.com", "a"*63, {}, None]:
+                response = await self.client.post(path, headers=headers, json=bad)
+                self.assertEqual(response.status, 400)
+            session.assert_not_called()

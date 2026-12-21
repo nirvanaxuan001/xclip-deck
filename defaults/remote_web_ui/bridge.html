@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>XClip Deck · 连接验证</title>
+<style>
+body{background:#101923;color:#eaf2fa;font:16px/1.6 system-ui;max-width:460px;margin:auto;padding:22px 18px}
+a,strong{color:#82dece}h1{font-size:26px}section{background:#1b2b3c;padding:18px;border-radius:16px;margin:18px 0}p{color:#bcd0de}button,input{box-sizing:border-box;width:100%;font:inherit;padding:12px;border-radius:10px;border:0;margin-top:10px}input{background:#101923;color:white}button{background:#82dece;color:#0c2632;font-weight:bold}button:disabled{opacity:.5}li{padding:6px}#status{color:#ffcf93}
+</style>
+<a href="/">‹ XClip Deck</a><h1>手机桥接 · 单次检测</h1>
+<section><strong>01　局域网</strong><p id="local">正在读取本机健康状态…</p></section>
+<section><strong>02　云端往返</strong>
+<p>授权与录屏页共用，手机也可录屏和管理历史。用完请在面板撤销。点击后，Deck 通过第三方公共服务 ntfy.sh 读取一次检测请求，再访问本机 /api/health。仅回传请求编号和通过或失败。不会执行其他指令。</p>
+<p>中转服务可见网络来源和请求时间，消息通常缓存 12 小时。知道通道码的人可能读取或伪造结果。请勿分享通道码。</p>
+<label>手机授权码（已配对可留空）<input id="pair" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="8 位数字"></label>
+<label>本次通道码<input id="code" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴聊天中的通道码"></label>
+<button disabled id="send">同意并检测一次</button>
+<ol aria-live="polite"><li id="request">等待云端请求</li><li id="check">等待复检</li><li id="reply">等待回传</li></ol>
+<div id="status" role="status"></div></section>
+<script src="/bridge.js"></script></html>

@@ -100,6 +100,8 @@ class RemoteUiRouteTests(unittest.IsolatedAsyncioTestCase):
         for path, needle in (
             ("/wetype.html", "微信输入法剪贴板"),
             ("/studio.html", "屏幕录制"),
+            ("/bridge", "单次检测"),
+            ("/bridge.js", "/api/studio/bridge"),
             ("/studio.js", "/api/studio"),
             ("/wetype.js", "/api/wetype"),
             ("/wetype_entry.js", "xcd-wetype-fab"),

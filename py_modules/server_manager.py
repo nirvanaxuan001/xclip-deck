@@ -647,7 +647,13 @@ def setup_main_server_routes(app, plugin):
         plugin: Plugin instance for accessing handlers
     """
     import studio
+    import bridge_check
+    app.router.add_post("/api/studio/bridge", bridge_check.handle)
     studio.routes(app, plugin)
+    async def bridge_page(request):
+        raise web.HTTPFound("/bridge.html")
+
+    app.router.add_get("/bridge", bridge_page)
     # Main page / remote UI (served from packaged Flutter web bundle)
     app.router.add_get('/', lambda request: html_templates.handle_remote_web_index(request, plugin))
     app.router.add_get('/file-manager', lambda request: html_templates.handle_remote_web_file_manager_index(request, plugin))
