@@ -113,3 +113,24 @@ class BridgeTests(AioHTTPTestCase):
                 response = await self.client.post(path, headers=headers, json=bad)
                 self.assertEqual(response.status, 400)
             session.assert_not_called()
+
+    async def test_bridge_handles_bom_and_blank_lines(self):
+        import bridge_check
+        import json
+        from unittest.mock import AsyncMock
+        code = "a"*32 + "b"*32
+        msg = dict(id="ABCD1234efgh", topic="xcd-"+code[:32], event="message", message="health-v1")
+        result = dict(topic="xcd-"+code[32:], message="health-v1 ABCD1234efgh ok")
+        with patch.object(bridge_check, "transfer", side_effect=[
+                ("\ufeff\n"+json.dumps(msg)+"\r\n\n").encode(), json.dumps(result).encode()]) as send:
+            self.assertTrue(await bridge_check.exchange(code, AsyncMock(return_value=True)))
+            self.assertEqual(send.call_args.args[1], result["message"])
+
+    async def test_bridge_rejects_html_before_probe(self):
+        import bridge_check
+        from unittest.mock import AsyncMock
+        probe = AsyncMock()
+        with patch.object(bridge_check, "transfer", return_value=b"<html>login</html>"):
+            with self.assertRaisesRegex(bridge_check.RelayError, "读取请求失败.*网页"):
+                await bridge_check.exchange("c"*64, probe)
+        probe.assert_not_called()
