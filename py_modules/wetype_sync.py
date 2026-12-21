@@ -761,6 +761,8 @@ def _deliver_text(plugin, text, source="poll"):
     except Exception as error:
         config.logger.warning(f"Failed to persist WeType text: {error}")
 
+    if source != "self-test" and hasattr(plugin, "studio"):
+        plugin.studio.remember(text, "微信")
     emitted = _emit_event(plugin, "wetype_text", [text])
     if emitted:
         utils.queue_notification("微信输入法剪贴板", "已同步到 Steam 剪贴板")

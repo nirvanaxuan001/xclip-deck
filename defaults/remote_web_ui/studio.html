@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XClip Deck · 录屏与剪贴板</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:600px;padding:22px 16px 70px;background:#101820;color:#eff8ff;font:16px/1.5 system-ui}
+header,nav,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:26px}header b{letter-spacing:1px}
+a{color:#77d7ff;text-decoration:none}nav button{flex:1}button,input,select,.download{font:inherit;color:inherit;background:#263c4d;border:0;border-radius:12px;padding:11px 14px;cursor:pointer}
+button:disabled{opacity:.6}button.active,.download{background:#86ddff;color:#0b2837;font-weight:bold}
+section,article{background:#192936;padding:18px;border-radius:18px;margin:14px 0;overflow-wrap:anywhere}
+h2,h3{margin:6px 0 14px}small,p{color:#a6c0d1}#error{color:#ffba92}#clock{font:44px monospace;text-align:center;margin:16px 0}
+#record{display:block;background:#ff756c;color:#290b09;font-weight:bold;width:100%;margin:16px 0}video,input[type=text]{width:100%}
+video{background:#000;border-radius:10px}pre{white-space:pre-wrap;max-height:180px;overflow:auto;font:inherit;user-select:text}
+#files article:first-child{border:1px solid #426681}#pair button{width:100%;margin-top:14px}
+</style>
+<header><a href="/">‹ 返回首页</a><b>XCLIP DECK</b><span id="link">未连接</span></header>
+<form id="pair" hidden><section><h2>连接 Steam Deck</h2>
+<p>打开 Decky → XClip Deck → 生成手机授权码。在可信局域网中输入 8 位数字，授权有效期为 1 小时。</p>
+<input id="code" type="text" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" placeholder="输入授权码">
+<button class="active">授权此手机</button></section></form>
+<p id="error" role="alert"></p>
+<main hidden>
+<nav><button id="captureTab" class="active">屏幕录制</button><button id="historyTab">剪贴板历史</button></nav>
+<div id="capture">
+<section>
+<div id="clock">00:00</div>
+<div class="row"><select id="fps" aria-label="录制帧率"><option value="30">800p · 30 FPS</option><option value="60">800p · 60 FPS</option></select>
+<label><input id="audio" type="checkbox" checked> 系统声音</label></div>
+<button id="record">● 开始录制</button>
+<small>最长 30 分钟 · 仅录系统声音。请避免展示私人信息。手机断连后可在 Decky 面板停止。</small>
+<p id="problem"></p>
+</section>
+<h3>最近录制</h3><div id="files"></div>
+</div>
+<div id="history" hidden>
+<p>仅保留最近 30 条，重载插件后清空。暂停只影响历史记录。</p>
+<div class="row"><button id="pause">暂停记录</button><button id="refresh">刷新</button><button id="clear">清空</button></div>
+<div id="items"></div>
+</div>
+</main>
+<script src="/studio.js"></script>
+</html>

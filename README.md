@@ -9,6 +9,8 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Steam%20Deck-orange.svg)
 
+> 开发分支新增[手机录屏与剪贴板历史（实验性）](docs/studio-preview.md)。录屏需要系统提供 GStreamer 和 VA-API 组件，SteamOS 实机兼容性待验证。
+
 ## 目录
 
 - [与上游的关系（Fork 来源）](#与上游的关系fork-来源)

@@ -646,6 +646,8 @@ def setup_main_server_routes(app, plugin):
         app: aiohttp web.Application instance
         plugin: Plugin instance for accessing handlers
     """
+    import studio
+    studio.routes(app, plugin)
     # Main page / remote UI (served from packaged Flutter web bundle)
     app.router.add_get('/', lambda request: html_templates.handle_remote_web_index(request, plugin))
     app.router.add_get('/file-manager', lambda request: html_templates.handle_remote_web_file_manager_index(request, plugin))

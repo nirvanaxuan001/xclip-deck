@@ -62,6 +62,8 @@ def _server_manager():
 
 def init_lifecycle(plugin):
     """Initialise lifecycle state. Must be called from the plugin main loop."""
+    from studio import Studio
+    plugin.studio = Studio(plugin)
     plugin.main_loop = asyncio.get_running_loop()
     plugin._lifecycle_lock = asyncio.Lock()
     plugin.server_desired = bool(getattr(plugin, "server_desired", False))

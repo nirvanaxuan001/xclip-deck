@@ -1,0 +1,93 @@
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch, Mock
+
+from aiohttp.test_utils import AioHTTPTestCase
+from aiohttp import web
+import _support
+import studio
+
+
+class StudioTests(AioHTTPTestCase):
+    async def get_application(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        plugin = SimpleNamespace(data_dir=folder.name)
+        self.unit = plugin.studio = studio.Studio(plugin)
+        app = web.Application()
+        studio.routes(app, plugin)
+        return app
+
+    async def post(self, action, **args):
+        return await self.client.post("/api/studio", json=dict(action=action, **args),
+                                      headers={"X-XClip": "1"})
+
+    async def authorize(self):
+        code = self.unit.local("pair")["code"]
+        self.assertEqual((await self.post("pair", code=code)).status, 200)
+        return code
+
+    async def test_pair_replay_revoke(self):
+        self.assertEqual((await self.post("start")).status, 401)
+        code = await self.authorize()
+        self.assertEqual((await self.post("pair", code=code)).status, 403)
+        self.assertEqual((await self.post("history")).status, 200)
+        self.unit.local("revoke")
+        self.assertEqual((await self.post("history")).status, 401)
+
+    async def test_history_limit_pin_pause(self):
+        await self.authorize()
+        self.unit.remember("saved", "Deck")
+        key = self.unit.items[0]["id"]
+        await self.post("pin", id=key)
+        for n in range(50):
+            self.unit.remember(str(n), "手机")
+        self.unit.remember("49", "微信")
+        await self.post("pause")
+        self.unit.remember("private", "手机")
+        response = await self.post("history")
+        items = (await response.json())["items"]
+        self.assertEqual(len(items), 30)
+        self.assertEqual(items[0]["id"], key)
+        self.assertEqual(items[1]["source"], "微信")
+        self.assertEqual(items[2]["text"], "48")
+        await self.post("clear")
+        self.assertFalse(self.unit.items)
+
+    async def test_media_ranges_and_delete(self):
+        self.unit.folder.mkdir()
+        name = "XClip_20261201_120000_abcdef.mp4"
+        path = self.unit.folder / name
+        path.write_bytes(b"123456")
+        url = "/api/studio/" + name
+        self.assertEqual((await self.client.get(url)).status, 401)
+        await self.authorize()
+        response = await self.client.get(url, headers={"Range": "bytes=1-3"})
+        self.assertEqual(response.status, 206)
+        self.assertEqual(await response.read(), b"234")
+        self.assertEqual((await self.post("remove", id="../"+name)).status, 404)
+        self.assertEqual((await self.post("remove", id=name)).status, 200)
+        self.assertFalse(path.exists())
+
+    async def test_start_guard_and_unload(self):
+        await self.authorize()
+        proc = Mock(returncode=0)
+        proc.poll.return_value = None
+        with patch.object(studio, "pipeline", return_value=["gst-launch-1.0"]), \
+                patch.object(studio.wetype_sync, "build_env", return_value={}), \
+                patch.object(studio.subprocess, "Popen", return_value=proc):
+            self.assertEqual((await self.post("start", fps=30, audio=False)).status, 200)
+            self.assertEqual((await self.post("start", fps=30, audio=False)).status, 400)
+            self.unit.part.write_bytes(b"x"*5000)
+            self.unit.stop(closing=True)
+            proc.send_signal.assert_called_once_with(studio.signal.SIGINT)
+            self.assertEqual(len(list(self.unit.folder.glob("*.mp4"))), 1)
+            self.assertEqual((await self.post("status")).status, 401)
+
+    async def test_bad_options_and_low_space(self):
+        await self.authorize()
+        self.assertEqual((await self.post("start", fps=45, audio=False)).status, 400)
+        with patch.object(studio.shutil, "disk_usage", return_value=SimpleNamespace(free=100)):
+            self.assertEqual((await self.post("start", fps=30, audio=True)).status, 400)
+        self.assertIsNone(self.unit.proc)

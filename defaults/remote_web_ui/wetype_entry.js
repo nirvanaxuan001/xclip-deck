@@ -234,6 +234,15 @@
 
   function ensureFab() {
     if (!document.body) return;
+    if (!document.getElementById("xcd-studio")) {
+      var studio = document.createElement("a");
+      studio.id = "xcd-studio";
+      studio.href = "/studio.html";
+      studio.textContent = "录屏";
+      studio.title = "录屏与剪贴板历史";
+      studio.style.cssText = "position:fixed;right:16px;bottom:154px;border:1px solid #4788a8;border-radius:50%;display:grid;place-items:center;width:46px;height:46px;background:#192e41;color:white;font:600 14px sans-serif;text-decoration:none;z-index:2147483640";
+      document.body.appendChild(studio);
+    }
     if (!document.getElementById(FAB_ID)) {
       document.body.appendChild(buildFab());
       updateBadge();

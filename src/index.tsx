@@ -24,6 +24,7 @@ import {
 
 // Declare decky global object
 declare const decky: any;
+import StudioPanel from "./StudioPanel";
 import { useState, useEffect, useRef } from "react";
 import { FaUpload } from "react-icons/fa";
 import { useTranslation } from "react-i18next";
@@ -1576,6 +1577,9 @@ function ContentBody() {
         )}
       </PanelSection>
       
+      <StudioPanel copy={async text => {
+        if (!await copyViaSteamClient(text)) await copyToClipboard(text, true);
+      }} />
       <WetypePanel />
 
       {/* QR Code Section */}

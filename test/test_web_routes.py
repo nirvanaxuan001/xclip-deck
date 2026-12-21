@@ -99,6 +99,8 @@ class RemoteUiRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_wetype_page_and_assets(self):
         for path, needle in (
             ("/wetype.html", "微信输入法剪贴板"),
+            ("/studio.html", "屏幕录制"),
+            ("/studio.js", "/api/studio"),
             ("/wetype.js", "/api/wetype"),
             ("/wetype_entry.js", "xcd-wetype-fab"),
         ):

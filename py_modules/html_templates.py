@@ -8427,6 +8427,8 @@ async def handle_text_upload(request, plugin):
             f.write(text)
         decky.logger.info(f"Saved text to file: {plugin.text_file_path}")
 
+        if hasattr(plugin, "studio"):
+            plugin.studio.remember(text, "手机")
         # Emit text received event to frontend with the saved text
         # NOTE: Wrap in list for frontend destructuring
         await _emit_decky(plugin, "text_received", [text])

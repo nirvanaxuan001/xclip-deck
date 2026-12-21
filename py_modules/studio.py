@@ -1,0 +1,266 @@
+"""Per-plugin capture, pairing and volatile text history. No shell commands."""
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import asyncio
+from aiohttp import web
+
+import wetype_sync
+
+RESERVE = 512 * 1024**2
+MAX_SECONDS = 1800
+
+
+def pipeline(env, fps, audio):
+    def run(*args):
+        return subprocess.check_output(args, env=env, timeout=4, stderr=subprocess.DEVNULL,
+                                       text=True).strip()
+
+    if not all(shutil.which(cmd, path=env["PATH"]) for cmd in ("gst-inspect-1.0", "gst-launch-1.0")):
+        raise ValueError("缺少 GStreamer 工具 gst-inspect / gst-launch")
+    elements = set(re.findall(r":\s+([\w-]+):", run("gst-inspect-1.0")))
+    modern = "vah264enc" in elements
+    encoder = "vah264enc" if modern else "vaapih264enc"
+    post = "vapostproc" if modern else "vaapipostproc"
+    required = {"pipewiresrc", "videorate", post, encoder, "h264parse", "mp4mux"}
+    if audio:
+        aac = next((x for x in ("avenc_aac", "fdkaacenc", "faac", "voaacenc") if x in elements), "avenc_aac")
+        required.update(("pulsesrc", "audioconvert", "aacparse", aac))
+    missing = required - elements
+    if missing:
+        raise ValueError("缺少 GStreamer 组件 " + ", ".join(sorted(missing)))
+    cmd = ["gst-launch-1.0", "-e", "-q", "pipewiresrc", "do-timestamp=true",
+           "!", "queue", "!", "videorate", "drop-only=true", f"max-rate={fps}",
+           "!", post, "!", "video/x-raw,width=1280,height=800,format=NV12",
+           "!", encoder, f"bitrate={5000 if fps == 30 else 10000}", "keyframe-period=60" if not modern else "key-int-max=60",
+           "!", "h264parse", "!", "queue", "!", "mp4mux", "name=mux", "fragment-duration=1000",
+           "!", "filesink", "location=recording.part"]
+    if audio:
+        try:
+            sink = run("pactl", "get-default-sink")
+            monitors = run("pactl", "list", "short", "sources").split()
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("无法读取系统声音，请关闭声音后重试")
+        if not re.fullmatch(r"[\w.:-]+", sink) or sink + ".monitor" not in monitors:
+            raise ValueError("找不到系统输出监听源，请关闭声音后重试")
+        cmd += ["pulsesrc", f"device={sink}.monitor", "!", "queue", "!", "audioconvert",
+                "!", aac, "!", "aacparse", "!", "queue", "!", "mux.audio_0"]
+    return cmd
+
+
+class Studio:
+    def __init__(self, plugin):
+        self.plugin = plugin
+        self.lock = threading.RLock()
+        self.history_lock = threading.Lock()
+        self.items = []
+        self.paused = False
+        self.code = self.token = ""
+        self.expiry = self.deadline = 0
+        self.proc = None
+        self.closed = False
+        self.error = ""
+        self.folder = Path(plugin.data_dir) / "recordings"
+
+    def remember(self, text, source):
+        if not isinstance(text, str) or not text.strip() or len(text) > 16384:
+            return
+        with self.history_lock:
+            if self.paused:
+                return
+            old = next((i for i in self.items if i["text"] == text), None)
+            if old:
+                self.items.remove(old)
+            elif len(self.items) == 30:
+                victim = next((i for i in reversed(self.items) if not i["pin"]), None)
+                if not victim:
+                    return
+                self.items.remove(victim)
+            self.items.insert(0, dict(id=old["id"] if old else secrets.token_hex(8),
+                                      text=text, source=source, pin=bool(old and old["pin"])))
+
+    def history(self, action, key):
+        with self.history_lock:
+            if action == "clear":
+                self.items.clear()
+            elif action in ("pause", "resume"):
+                self.paused = action == "pause"
+            elif action in ("pin", "delete"):
+                item = next((i for i in self.items if i["id"] == key), None)
+                if item:
+                    if action == "pin":
+                        item["pin"] = not item["pin"]
+                    else:
+                        self.items.remove(item)
+            return dict(paused=self.paused, items=sorted([i.copy() for i in self.items],
+                                                         key=lambda i: not i["pin"]))
+
+    def local(self, action):
+        with self.lock:
+            if action == "pair":
+                self.code = f"{secrets.randbelow(10**8):08}"
+                self.deadline = time.monotonic() + 120
+                self.attempts = 5
+            elif action == "revoke":
+                self.token = self.code = ""
+            elif action == "stop":
+                self.stop()
+            return dict(code=self.code if time.monotonic() < self.deadline else "",
+                        paired=bool(self.token and time.monotonic() < self.expiry),
+                        recording=self.proc is not None, error=self.error)
+
+    def pair(self, code):
+        with self.lock:
+            if not self.code or time.monotonic() >= self.deadline or self.attempts <= 0:
+                raise web.HTTPForbidden()
+            self.attempts -= 1
+            if not isinstance(code, str) or code != self.code:
+                raise web.HTTPForbidden()
+            self.code = ""
+            self.token = secrets.token_urlsafe(32)
+            self.expiry = time.monotonic() + 3600
+            return self.token
+
+    def check(self, request):
+        if not self.token or time.monotonic() >= self.expiry or request.cookies.get("xcd") != self.token:
+            raise web.HTTPUnauthorized()
+
+    def start(self, fps, audio):
+        with self.lock:
+            if self.closed or self.proc or fps not in (30, 60) or type(audio) is not bool:
+                raise ValueError("正在录制或参数无效")
+            self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if shutil.disk_usage(self.folder).free < RESERVE:
+                raise ValueError("可用空间不足 512 MB")
+            env = wetype_sync.build_env(self.plugin)
+            env.update(GST_VAAPI_ALL_DRIVERS="1", XDG_SESSION_TYPE="wayland")
+            cmd = pipeline(env, int(fps), audio)
+            self.work = self.folder / (time.strftime("XClip_%Y%m%d_%H%M%S_") + secrets.token_hex(3))
+            self.work.mkdir(mode=0o700)
+            self.part = self.work / "recording.part"
+            self.error = ""
+            try:
+                self.proc = subprocess.Popen(cmd, cwd=self.work, env=env, start_new_session=True,
+                                             stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            except OSError:
+                self.work.rmdir()
+                raise
+            self.started = time.monotonic()
+            threading.Thread(target=self.monitor, args=(self.proc,), daemon=True).start()
+
+    def monitor(self, proc):
+        while True:
+            time.sleep(1)
+            with self.lock:
+                if self.proc is not proc:
+                    return
+                try:
+                    elapsed = time.monotonic() - self.started
+                    if proc.poll() is not None:
+                        self.error = "录制进程退出，请检查 PipeWire 和 VA-API"
+                    elif elapsed >= MAX_SECONDS or shutil.disk_usage(self.folder).free < RESERVE:
+                        self.error = "已达到时长或磁盘空间限制"
+                    elif elapsed > 12 and not self.ready():
+                        self.error = "未收到画面，请检查 Gamescope 捕获源"
+                    else:
+                        continue
+                except OSError:
+                    self.error = "无法访问录制目录"
+                self.stop()
+                return
+
+    def ready(self):
+        return self.part.is_file() and self.part.stat().st_size > 4096
+
+    def stop(self, closing=False):
+        with self.lock:
+            if closing:
+                self.closed = True
+                self.token = self.code = ""
+            proc = self.proc
+            if proc is None:
+                return
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            self.proc = None
+            if proc.returncode == 0 and self.ready():
+                self.part.replace(self.folder / (self.work.name + ".mp4"))
+                self.work.rmdir()
+            else:
+                self.error = self.error or "录制未正常完成，未生成可播放文件"
+                if not self.part.exists() or not self.part.stat().st_size:
+                    self.part.unlink(missing_ok=True)
+                    self.work.rmdir()
+
+    def video(self, name):
+        if not isinstance(name, str) or not re.fullmatch(r"XClip_\d{8}_\d{6}_[a-f0-9]{6}\.mp4", name):
+            raise web.HTTPNotFound()
+        path = self.folder / name
+        if path.is_symlink() or not path.is_file():
+            raise web.HTTPNotFound()
+        return path
+
+    def dispatch(self, request, data):
+        with self.lock:
+            self.check(request)
+            action = data.get("action")
+            if action == "start":
+                self.start(data.get("fps"), data.get("audio"))
+            elif action == "stop":
+                self.stop()
+            elif action == "remove":
+                self.video(data.get("id")).unlink()
+            elif action in ("history", "pause", "resume", "pin", "clear", "delete"):
+                return self.history(action, data.get("id"))
+            elif action != "status":
+                raise web.HTTPBadRequest()
+            files = [dict(name=p.name, size=p.stat().st_size)
+                     for p in sorted(self.folder.glob("XClip_*.mp4"), reverse=True)
+                     if p.is_file() and not p.is_symlink()]
+            return dict(recording=bool(self.proc), ready=bool(self.proc and self.ready()),
+                        elapsed=int(time.monotonic()-self.started) if self.proc else 0,
+                        error=self.error, files=files)
+
+
+def routes(app, plugin):
+    studio = plugin.studio
+
+    async def control(request):
+        if request.headers.get("X-XClip") != "1" or not 0 < (request.content_length or 0) <= 1024:
+            raise web.HTTPBadRequest()
+        try:
+            data = await request.json()
+            if not isinstance(data, dict):
+                raise web.HTTPBadRequest()
+            if data.get("action") == "pair":
+                token = await asyncio.to_thread(studio.pair, data.get("code"))
+                response = web.json_response({})
+                response.set_cookie("xcd", token, httponly=True, samesite="Strict",
+                                    path="/api/studio", max_age=3600)
+                return response
+            result = await asyncio.to_thread(studio.dispatch, request, data)
+            return web.json_response(result, headers={"Cache-Control": "no-store"})
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+    async def media(request):
+        studio.check(request)
+        path = studio.video(request.match_info["name"])
+        disposition = "attachment" if "download" in request.query else "inline"
+        return web.FileResponse(path, headers={"Cache-Control": "private, no-store",
+                                             "Content-Disposition": f'{disposition}; filename="{path.name}"'})
+
+    app.router.add_post("/api/studio", control)
+    app.router.add_get("/api/studio/{name}", media)

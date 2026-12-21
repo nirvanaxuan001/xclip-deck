@@ -216,6 +216,9 @@ class Plugin:
         """Plugin unload handler with complete resource cleanup"""
         decky.logger.info("Unloading xclip-deck plugin")
         
+        if hasattr(self, "studio"):
+            await asyncio.to_thread(self.studio.stop, True)
+
         # Stop watchdog thread first
         try:
             await asyncio.to_thread(server_manager.stop_watchdog, self)
@@ -370,6 +373,14 @@ class Plugin:
             return await server_lifecycle.change_port(self, port)
         except Exception as e:
             return {"status": "error", "message": str(e)}
+
+    async def studio_control(self, action: str) -> dict:
+        return await asyncio.to_thread(self.studio.local, action)
+
+    async def studio_history(self, action: str, key: str) -> dict:
+        if action == "save":
+            self.studio.remember(key, "Deck")
+        return self.studio.history(action, key)
 
     async def set_clipboard_text(self, text: str) -> dict:
         """Set clipboard text using system utilities"""
