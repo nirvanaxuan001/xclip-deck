@@ -25,6 +25,7 @@ import {
 // Declare decky global object
 declare const decky: any;
 import {bindPilot} from "./pilotUI";
+import FeatureButton, {Menu, Section} from "./FeatureButton";
 import PilotPanel from "./PilotPanel";
 import StudioPanel from "./StudioPanel";
 import { useState, useEffect, useRef } from "react";
@@ -355,7 +356,7 @@ const WetypeStatusLine = ({ snapshot, t }: { snapshot: WetypeSnapshot; t: any })
   return <>{t("wetype.status.error")}</>;
 };
 
-const WetypePanel = () => {
+const WetypePanel = ({menu}:{menu:Menu}) => {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<WetypeSnapshot>({});
   const [pairCode, setPairCode] = useState("");
@@ -556,7 +557,9 @@ const WetypePanel = () => {
   const devices = snapshot.devices || [];
 
   return (
-    <PanelSection title={t("wetype.title")}>
+    <>
+      <FeatureButton menu={menu} id="wetype" label={t("wetype.title")} status={enabled ? "●" : undefined} />
+      {menu.active === "wetype" && <>
       <PanelSectionRow>
         <ToggleField
           label={t("wetype.enableLabel")}
@@ -634,7 +637,8 @@ const WetypePanel = () => {
           ))}
         </>
       )}
-    </PanelSection>
+    </>}
+    </>
   );
 };
 
@@ -894,7 +898,7 @@ const WetypeSettingsTab = () => {
                   chars: String((selfCheck.last_delivery && selfCheck.last_delivery.chars) || 0),
                 })}
               </div>
-              <div>{t("wetype.settings.pollerAlive", { alive: selfCheck.poller_alive ? "yes" : "no" })}</div>
+              <div>{t("wetype.settings.pollerAlive", { alive: selfCheck.poller_alive ? "yes" : "no" })}</div>
               <div>
                 {t("wetype.settings.clipboardState", {
                   version: String((selfCheck.clipboard && selfCheck.clipboard.version) || "-"),
@@ -988,6 +992,8 @@ function ContentBody() {
     content: ''
   });
 
+  const [active, setActive] = useState<Section | undefined>(undefined);
+  const menu:Menu = {active, toggle: id=>setActive(old=>old===id ? undefined : id)};
   const [autoCopyEnabled, setAutoCopyEnabledState] = useState(false);
   const autoCopyEnabledRef = useRef(autoCopyEnabled);
   useEffect(() => {
@@ -1558,8 +1564,10 @@ function ContentBody() {
         boxSizing: "border-box"
       }}
     >
-      {/* Title Bar */}
       <PanelSection>
+        <FeatureButton menu={menu} id="files" label={t("service.label")}
+          status={serverStatus.running ? "●" : undefined} />
+        {active === "files" && <>
         {/* Service Toggle */}
         <PanelSectionRow>
           <ToggleField
@@ -1577,17 +1585,9 @@ function ContentBody() {
             </div>
           </PanelSectionRow>
         )}
-      </PanelSection>
-      
-      <PilotPanel />
-      <StudioPanel copy={async text => {
-        if (!await copyViaSteamClient(text)) await copyToClipboard(text, true);
-      }} />
-      <WetypePanel />
-
       {/* QR Code Section */}
       {serverStatus.running && serverStatus.url && (uiSettings.showQRCode || uiSettings.showUrlText) && (
-        <PanelSection title={t("access.title")}>
+        <>
           <div style={{ 
             display: 'flex', 
             flexDirection: 'column', 
@@ -1668,12 +1668,12 @@ function ContentBody() {
             
 
           </div>
-        </PanelSection>
+        </>
       )}
       
       {/* Transfer Status - Only show when server is running */}
       {serverStatus.running && uiSettings.showTransferHistory && (
-        <PanelSection title={t("transfer.title")}>
+        <>
           {/* Show file transfer if it's running or the latest transfer is file */}
           {(transferStatus.running || (transferStatus.filename !== '' && transferStatus.size > 0)) ? (
             // File transfer in progress or recent transfer
@@ -1758,10 +1758,16 @@ function ContentBody() {
             {t("transfer.none")}
           </div>
         )}
-      </PanelSection>
+      </>
       )}
 
-      <PanelSection title={t("common.settings")}>
+        </>}
+      <PilotPanel menu={menu} />
+      <StudioPanel menu={menu} copy={async text => {
+        if (!await copyViaSteamClient(text)) await copyToClipboard(text, true);
+      }} />
+      <WetypePanel menu={menu} />
+
         <PanelSectionRow>
           <ButtonItem
             layout="below"

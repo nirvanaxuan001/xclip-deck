@@ -1,5 +1,6 @@
+import FeatureButton, {Menu} from "./FeatureButton";
 import { useEffect, useState } from "react";
-import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
+import { ButtonItem, PanelSectionRow } from "@decky/ui";
 import { callable } from "@decky/api";
 
 type Status = { recording: boolean, paired: boolean, code: string, error: string };
@@ -7,7 +8,7 @@ type History = { paused: boolean, items: { id: string, text: string, pin: boolea
 const control = callable<[string], Status>("studio_control");
 const history = callable<[string, string], History>("studio_history");
 
-export default function StudioPanel({copy}: {copy: (text: string) => Promise<void>}) {
+export default function StudioPanel({copy,menu}: {menu:Menu;copy: (text: string) => Promise<void>}) {
   const [state, set] = useState<Status | undefined>(undefined);
   const [list, show] = useState<History | undefined>(undefined);
   const [notice, warn] = useState("");
@@ -28,16 +29,25 @@ export default function StudioPanel({copy}: {copy: (text: string) => Promise<voi
   function button(label: string, click: () => void) {
     return <PanelSectionRow><ButtonItem layout="below" onClick={click}>{label}</ButtonItem></PanelSectionRow>;
   }
-  return <PanelSection title="录屏与剪贴板">
+  useEffect(()=>{
+    ask(false); warn(""); show(undefined);
+    if(menu.active === "history") void update("history");
+    if(menu.active === "studio") void run("status");
+  },[menu.active]);
+  return <>
+    <FeatureButton menu={menu} id="studio" label="手机录屏" status={state?.recording ? "● 录制中" : state?.paired ? "已配对" : undefined}/>
     {state?.recording && button("● 停止录屏", () => run("stop"))}
+    {menu.active === "studio" && <>
     {state?.error && <div>{state.error}</div>}
     {notice && <div>{notice}</div>}
     {state?.code && <div>手机授权码 {state.code}（2 分钟内有效）</div>}
     {button("生成手机授权码", () => run("pair"))}
-    <small>仅在可信网络使用。授权后手机可录制屏幕、查看录像与文本历史。</small>
+    <small>请先在「文件传输服务」中开启服务，手机扫码进入录屏页。仅在可信网络使用。授权后手机可录制屏幕、查看录像与文本历史。</small>
     {(state?.paired || state?.code) && button("撤销授权", () => run("revoke"))}
-    {button(list ? "收起历史" : "剪贴板历史", () => list ? show(undefined) : update("history"))}
-    {list && <>
+    </>}
+    <FeatureButton menu={menu} id="history" label="剪贴板历史"/>
+    {menu.active === "history" && notice && <div>{notice}</div>}
+    {menu.active === "history" && list && <>
       {button(list.paused ? "恢复记录" : "暂停记录", () => update(list.paused ? "resume" : "pause"))}
       {!list.paused && button("保存当前剪贴板", async () => {
         try { await update("save", await navigator.clipboard.readText()); }
@@ -51,5 +61,5 @@ export default function StudioPanel({copy}: {copy: (text: string) => Promise<voi
       </div>)}
       {button(confirm ? "确认清空全部历史" : "清空历史", () => confirm ? update("clear") : ask(true))}
     </>}
-  </PanelSection>;
+  </>;
 }

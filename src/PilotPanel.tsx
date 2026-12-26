@@ -1,7 +1,8 @@
+import FeatureButton, {Menu} from "./FeatureButton";
 import {useEffect, useRef, useState} from "react";
 import {QRCodeCanvas} from "qrcode.react";
 import {pilotVisible} from "./pilotUI";
-import {useQuickAccessVisible as legacyVisibility, PanelSection, PanelSectionRow, ButtonItem} from "@decky/ui";
+import {useQuickAccessVisible as legacyVisibility, PanelSectionRow, ButtonItem} from "@decky/ui";
 import {callable, useQuickAccessVisible} from "@decky/api";
 
 type Status = {
@@ -23,9 +24,10 @@ type Status = {
 const usePanelVisibility = useQuickAccessVisible ?? legacyVisibility;
 const pilot = callable<[string], Status>("pilot_control");
 
-export default function PilotPanel() {
+export default function PilotPanel({menu}:{menu:Menu}) {
   const [state, set] = useState<Status | null>(null);
-  const [open, expand] = useState(false);
+  const open = menu.active === "pilot";
+  useEffect(()=>{if(!open){reveal("");confirm("");select("");warn("");}},[open]);
   const [pending, confirm] = useState("");
   const [token, reveal] = useState("");
   const [error, warn] = useState("");
@@ -69,14 +71,12 @@ export default function PilotPanel() {
   const remote = state?.remote;
   const qr = remote?.login || remote?.url;
   const plan = state?.plan;
-  return <PanelSection title="DeckPilot · MCP">
+  return <>
+    <FeatureButton menu={menu} id="pilot" label="DeckPilot · MCP" status={on ? (remote?.phase === "paired" ? "已配对" : "运行中") : undefined}/>
     {on && state && <>
       <div>{state.mode === "control" ? "允许导航" : "只读"} · 剩余 {state.seconds} 秒</div>
       {button("立即停止并撤销", () => { reveal(""); void run("stop"); })}
     </>}
-    {button(open ? "收起连接设置" : "连接设置与自检", () => {
-      expand(!open); confirm(""); reveal(""); void run("status");
-    })}
     {error && <div>{error}</div>}
     {open && state && <>
       <small>游戏模式套接字 {state.gamescope_socket ? "已检测" : "未检测"} · gamescopectl {state.gamescopectl ? "有" : "缺失"} · xdotool {state.xdotool ? "有" : "缺失"}</small>
@@ -118,5 +118,5 @@ export default function PilotPanel() {
         {button("控制 · 另允许导航键", () => confirm("control"))}
       </>}
     </>}
-  </PanelSection>;
+  </>;
 }

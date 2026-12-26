@@ -1,4 +1,4 @@
-# DeckPilot Beta 11 · 手机配对与真机验收
+# DeckPilot Beta 12 · 手机配对与真机验收
 
 ## 用手机配对
 
@@ -13,7 +13,7 @@
 
 下文的 OAuth 客户端配置仅供需要使用第三方客户端时参考。
 
-在 Decky 从 ZIP 安装 GitHub 预发布附件。进入游戏模式 → 快速访问菜单（QAM）→ XClip Deck → DeckPilot → 连接设置与自检。服务默认关闭，不需要开启 XClip 文件服务。建议测试期间关闭文件服务，尤其避免在非可信网络开放原有文件管理和终端。
+在 Decky 从 ZIP 安装 GitHub 预发布附件。进入游戏模式 → 快速访问菜单（QAM）→ XClip Deck → DeckPilot · MCP。服务默认关闭，不需要开启 XClip 文件服务。建议测试期间关闭文件服务，尤其避免在非可信网络开放原有文件管理和终端。
 
 ## 先验证本机
 
