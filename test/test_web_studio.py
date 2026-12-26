@@ -85,6 +85,23 @@ class StudioTests(AioHTTPTestCase):
             self.assertEqual(len(list(self.unit.folder.glob("*.mp4"))), 1)
             self.assertEqual((await self.post("status")).status, 401)
 
+    async def test_overlay_source(self):
+        await self.authorize()
+        self.assertEqual((await self.post("start", fps=10, audio=True)).status, 400)
+        plugins = "fdsrc pngparse pngdec videoconvert videoscale h264parse mp4mux vah264enc"
+        elements = "\n".join("plugin: "+x+": description" for x in plugins.split())
+        with patch.object(studio.os, "access", return_value=True), \
+             patch.object(studio.shutil, "which", return_value=True), \
+             patch.object(studio.subprocess, "check_output", return_value=elements):
+            cmd = studio.pipeline({"PATH":"/usr/bin"}, 10, False)
+        self.assertIn("image/png,framerate=10/1", cmd)
+        self.assertNotIn("pipewiresrc", cmd)
+        path = self.unit.folder.parent / "screen.png"
+        path.write_bytes(b"x"*24 + b"IEND\xaeB`\x82")
+        with patch.object(studio.subprocess, "run") as run:
+            self.assertEqual(studio.demo_frame(path, {}), path.read_bytes())
+            self.assertEqual(run.call_args.args[0][-3:], ["screenshot", str(path), "3"])
+
     async def test_bad_options_and_low_space(self):
         await self.authorize()
         self.assertEqual((await self.post("start", fps=45, audio=False)).status, 400)

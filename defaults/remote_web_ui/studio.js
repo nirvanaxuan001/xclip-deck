@@ -69,7 +69,8 @@ async function sync(action="status", args={}) {
     $("link").textContent = recording ? (state.ready ? "● 录制中" : "等待画面") : "已连接";
     $("clock").textContent = [Math.floor(state.elapsed/60),state.elapsed%60].map(n=>String(n).padStart(2,"0")).join(":");
     $("record").textContent = recording ? "■ 停止并保存" : "● 开始录制";
-    $("fps").disabled = $("audio").disabled = recording;
+    $("fps").disabled = recording;
+    updateAudio();
     $("problem").textContent = state.error;
     videos(state.files);
     if (action !== "status") $("error").textContent = "";
@@ -90,6 +91,13 @@ $("pair").onsubmit = async e => {
     await sync();
   } catch (e) { $("error").textContent = e.message; }
 };
+function updateAudio() {
+  const demo = $("fps").value === "10";
+  if (demo) $("audio").checked = false;
+  $("audio").disabled = recording || demo;
+}
+$("fps").onchange = updateAudio;
+updateAudio();
 $("record").onclick = () => sync(recording ? "stop":"start",{fps:Number($("fps").value),audio:$("audio").checked});
 function copy(text,button) {
   const area = node(document.body,"textarea");

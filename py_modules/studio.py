@@ -5,6 +5,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,19 +30,36 @@ def pipeline(env, fps, audio):
     modern = "vah264enc" in elements
     encoder = "vah264enc" if modern else "vaapih264enc"
     post = "vapostproc" if modern else "vaapipostproc"
-    required = {"pipewiresrc", "videorate", post, encoder, "h264parse", "mp4mux"}
+    demo = fps == 10
+    if demo and not os.access("/usr/bin/gamescopectl", os.X_OK):
+        raise ValueError("演示录制需要 gamescopectl")
+    if demo and encoder not in elements and "x264enc" in elements:
+        encoder = "x264enc"
+    required = {encoder, "h264parse", "mp4mux"}
+    if demo:
+        required.update(("fdsrc", "pngparse", "pngdec", "videoconvert", "videoscale"))
+    else:
+        required.update(("pipewiresrc", "videorate", post))
     if audio:
         aac = next((x for x in ("avenc_aac", "fdkaacenc", "faac", "voaacenc") if x in elements), "avenc_aac")
         required.update(("pulsesrc", "audioconvert", "aacparse", aac))
     missing = required - elements
     if missing:
         raise ValueError("缺少 GStreamer 组件 " + ", ".join(sorted(missing)))
-    cmd = ["gst-launch-1.0", "-e", "-q", "pipewiresrc", "do-timestamp=true",
-           "!", "queue", "!", "videorate", "drop-only=true", f"max-rate={fps}",
-           "!", post, "!", "video/x-raw,width=1280,height=800,format=NV12",
-           "!", encoder, f"bitrate={5000 if fps == 30 else 10000}", "keyframe-period=60" if not modern else "key-int-max=60",
-           "!", "h264parse", "!", "queue", "!", "mp4mux", "name=mux", "fragment-duration=1000",
-           "!", "filesink", "location=recording.part"]
+    cmd = ["gst-launch-1.0", "-e", "-q"]
+    if demo:
+        cmd += ["fdsrc", "!", "image/png,framerate=10/1", "!", "pngparse", "!", "pngdec",
+                "!", "videoconvert", "!", "videoscale"]
+    else:
+        cmd += ["pipewiresrc", "do-timestamp=true", "!", "queue", "!", "videorate",
+                "drop-only=true", f"max-rate={fps}", "!", post]
+    cmd += ["!", "video/x-raw,width=1280,height=800,format=NV12",
+            "!", encoder, f"bitrate={10000 if fps == 60 else 5000}"]
+    if encoder == "x264enc":
+        cmd += ["speed-preset=ultrafast", "tune=zerolatency"]
+    cmd += [("keyframe-period=" if encoder == "vaapih264enc" else "key-int-max=") + str(10 if demo else 60),
+            "!", "h264parse", "!", "queue", "!", "mp4mux", "name=mux", "fragment-duration=1000",
+            "!", "filesink", "location=recording.part"]
     if audio:
         try:
             sink = run("pactl", "get-default-sink")
@@ -53,6 +71,43 @@ def pipeline(env, fps, audio):
         cmd += ["pulsesrc", f"device={sink}.monitor", "!", "queue", "!", "audioconvert",
                 "!", aac, "!", "aacparse", "!", "queue", "!", "mux.audio_0"]
     return cmd
+
+
+def demo_frame(path, env):
+    subprocess.run(["/usr/bin/gamescopectl", "screenshot", str(path), "3"], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=2)
+    for _ in range(100):
+        if path.exists() and path.stat().st_size <= 8 * 1024**2:
+            with path.open("rb") as f:
+                if os.fstat(f.fileno()).st_size >= 20:
+                    f.seek(-8, 2)
+                    if f.read() == b"IEND\xaeB`\x82":
+                        f.seek(0)
+                        return f.read()
+        time.sleep(.01)
+    raise OSError("未收到合成截图")
+
+
+def feed_demo(proc, stop, env):
+    # Keep one temporary PNG and pace the encoder by elapsed wall time.
+    try:
+        with proc.stdin, tempfile.TemporaryDirectory(prefix="xclip-demo-") as folder:
+            path = Path(folder) / "frame.png"
+            start = time.monotonic()
+            written = 0
+            while not stop.is_set():
+                data = demo_frame(path, env)
+                path.unlink()
+                target = int((time.monotonic()-start)*10)+1
+                if target-written > 40:
+                    raise OSError("编码速度不足")
+                while written < target:
+                    proc.stdin.write(data)
+                    written += 1
+                stop.wait(max(0, start + written/10 - time.monotonic()))
+    except (OSError, subprocess.SubprocessError):
+        # Closing stdin sends EOS. The monitor preserves any finalized video.
+        return
 
 
 class Studio:
@@ -134,13 +189,15 @@ class Studio:
 
     def start(self, fps, audio):
         with self.lock:
-            if self.closed or self.proc or fps not in (30, 60) or type(audio) is not bool:
+            if self.closed or self.proc or fps not in (10, 30, 60) or (fps == 10 and audio) or type(audio) is not bool:
                 raise ValueError("正在录制或参数无效")
             self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
             if shutil.disk_usage(self.folder).free < RESERVE:
                 raise ValueError("可用空间不足 512 MB")
             env = wetype_sync.build_env(self.plugin)
             env.update(GST_VAAPI_ALL_DRIVERS="1", XDG_SESSION_TYPE="wayland")
+            if fps == 10:
+                env["GAMESCOPE_WAYLAND_DISPLAY"] = os.getenv("GAMESCOPE_WAYLAND_DISPLAY") or "gamescope-0"
             cmd = pipeline(env, int(fps), audio)
             self.work = self.folder / (time.strftime("XClip_%Y%m%d_%H%M%S_") + secrets.token_hex(3))
             self.work.mkdir(mode=0o700)
@@ -148,11 +205,14 @@ class Studio:
             self.error = ""
             try:
                 self.proc = subprocess.Popen(cmd, cwd=self.work, env=env, start_new_session=True,
-                                             stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                                             stdout=subprocess.DEVNULL, stdin=subprocess.PIPE if fps == 10 else subprocess.DEVNULL)
             except OSError:
                 self.work.rmdir()
                 raise
             self.started = time.monotonic()
+            self.demo_stop = threading.Event() if fps == 10 else None
+            if self.demo_stop:
+                threading.Thread(target=feed_demo, args=(self.proc, self.demo_stop, env), daemon=True).start()
             threading.Thread(target=self.monitor, args=(self.proc,), daemon=True).start()
 
     def monitor(self, proc):
@@ -164,7 +224,7 @@ class Studio:
                 try:
                     elapsed = time.monotonic() - self.started
                     if proc.poll() is not None:
-                        self.error = "录制进程退出，请检查 PipeWire 和 VA-API"
+                        self.error = ("全图层录制退出，请检查 gamescopectl 和编码器" if self.demo_stop else "录制进程退出，请检查 PipeWire 和 VA-API")
                     elif elapsed >= MAX_SECONDS or shutil.disk_usage(self.folder).free < RESERVE:
                         self.error = "已达到时长或磁盘空间限制"
                     elif elapsed > 12 and not self.ready():
@@ -188,7 +248,10 @@ class Studio:
             if proc is None:
                 return
             if proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
+                if self.demo_stop:
+                    self.demo_stop.set()
+                else:
+                    proc.send_signal(signal.SIGINT)
                 try:
                     proc.wait(timeout=6)
                 except subprocess.TimeoutExpired:

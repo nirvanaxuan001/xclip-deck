@@ -8,11 +8,17 @@
 4. 在手机上开始录制。出现「录制中」后操作 Deck。停止后可预览、下载 MP4。手机断线后在 Decky 里停止。不要展示密码、通知或私人信息。
 5. 录像位于 `~/.local/share/xclip-deck/recordings`，单段上限 30 分钟，剩余空间低于 512 MiB 自动收尾。异常结束可能保留子目录内的 recording.part 供手动恢复。不要删除正在写入的临时文件。
 
-## 依赖和限制
+## 侧边栏演示（默认）
+
+用 gamescopectl 的模式 3 连续请求全图层截图，合成为无声的 1280×800 H.264 MP4。目标为每秒 10 帧，设备采图较慢时会补帧。建议先录十秒，展开 Decky、进入插件、收起菜单，回看确认图层。会录入屏幕上的隐私内容，请勿在录制时显示授权码。
+
+需要 GStreamer 工具、fdsrc、pngparse、pngdec、videoconvert、videoscale、h264parse、mp4mux 和 H.264 编码器（优先 VA，缺失时尝试 x264enc）。与 MCP 授权独立。录制期间会增加设备负载。
+
+## 30/60 FPS 模式的依赖和限制
 
 本包未内置 GStreamer 运行时。需要 gst-launch-1.0、gst-inspect-1.0、pipewiresrc、videorate、H.264 VA 编码器及后处理器（vah264enc + vapostproc 或 vaapih264enc + vaapipostproc）、h264parse 和 mp4mux。声音还需要 pactl、默认输出的 monitor、pulsesrc、audioconvert、AAC 编码和解析组件。未指定麦克风。缺少声音依赖可先关掉系统声音。不要为了试用关闭 SteamOS 只读保护。
 
-首版使用游戏会话默认 PipeWire 视频源。只有实机能确认是否可用及包含哪些图层。画面为 1280×800，帧率是上限。外接显示器及其他宽高比未适配。切换音频输出后需重新录制。
+30/60 FPS 使用游戏会话默认 PipeWire 视频源。只有实机能确认是否可用及包含哪些图层。画面为 1280×800，帧率是上限。外接显示器及其他宽高比未适配。切换音频输出后需重新录制。
 
 ## 历史
 
