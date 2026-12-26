@@ -5,9 +5,9 @@ import {addEventListener, callable, removeEventListener} from "@decky/api";
 type Message = {id:string; expires:number; action:string; args:Record<string,any>};
 const reply = callable<[string, object], void>("pilot_reply");
 const keys:Record<string,number> = {confirm:40, back:41, right:79, left:80, down:81, up:82};
-let panel = true;
+let panel: boolean | undefined;
 function host():Window {return findSP?.() || window;}
-export function pilotVisible(value:boolean) {panel = value;}
+export function pilotVisible(value:boolean | undefined) {panel = value;}
 const nodes = new Map<string,{el:HTMLElement;label:string;until:number}>();
 const sensitive = /password|passcode|payment|checkout|accountsecurity|login|steamguard|密码|付款|结账|令牌|配对码/i;
 function visible(el:HTMLElement) {
@@ -17,10 +17,23 @@ function visible(el:HTMLElement) {
     r.left<innerWidth && style.visibility==="visible" && style.opacity!=="0" &&
     !el.closest('[aria-hidden="true"],[hidden],[data-pilot-private]');
 }
-function safe() {
-  return !panel && !Router?.m_bShowingLockScreen && !sensitive.test(host().location.pathname) &&
-    !Array.from(host().document.querySelectorAll<HTMLElement>('input[type=password],input[autocomplete=one-time-code]'))
-      .some(visible);
+// Read Steam's live menu state even when Decky has unmounted the plugin panel.
+// IsSideMenuVisible includes Steam's extended visibility during transitions.
+function blocked(): string {
+  const sp = host();
+  const store = (window as any).SteamUIStore ?? (sp as any).SteamUIStore;
+  const windows = store?.WindowStore ?? store?.m_WindowStore;
+  const main = windows?.GamepadUIMainWindowInstance ?? windows?.MainWindowInstance;
+  const menu = main?.MenuStore ?? store?.ActiveWindowInstance?.MenuStore;
+  const quick = menu?.IsSideMenuVisible?.(2);
+  if (quick === true || menu?.GetOpenSideMenu?.() === 2) return "Steam 快捷菜单仍可见";
+  if (quick !== false && panel !== false) return "无法确认快捷菜单已关闭";
+  if (store?.GetShowingLockScreen?.() || store?.m_bShowingLockScreen || Router?.m_bShowingLockScreen)
+    return "Steam 正处于锁屏状态";
+  if (sensitive.test(sp.location.pathname)) return "当前为敏感页面";
+  if (Array.from(sp.document.querySelectorAll<HTMLElement>('input[type=password],input[autocomplete=one-time-code]')).some(visible))
+    return "检测到可见的密码或验证码输入框";
+  return "";
 }
 function label(el:HTMLElement) {
   return (el.getAttribute("aria-label") || el.innerText || el.title || "").trim().slice(0,100);
@@ -41,7 +54,9 @@ function tree() {
   return {controls, app_id: Router?.MainRunningAppID || null};
 }
 async function handle({action,args,expires}:Message):Promise<object> {
-  if(Date.now()>expires || !safe()) return {error:"窗口不可用或处于保护状态"};
+  if(Date.now()>expires) return {error:"界面请求已过期"};
+  const reason = blocked();
+  if(reason) return {error:reason};
   const steam=(window as any).SteamClient;
   switch(action) {
     case "guard": return {safe:true};

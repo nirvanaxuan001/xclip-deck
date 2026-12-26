@@ -303,7 +303,11 @@ class DeckPilot:
         try:
             if self.ui and not local_test:
                 guard = await self.ui.send("guard", {})
-                if not guard.get("safe") or not self.live() or clock() < self.private_until:
+                if not self.live() or clock() < self.private_until:
+                    raise DeviceError("会话已结束或仍在令牌保护期")
+                if not guard.get("safe"):
+                    if guard.get("error"):
+                        raise DeviceError(guard["error"])
                     raise DeviceError("请退出快捷面板、解锁屏幕并离开敏感页面")
             if name in SCHEMAS:
                 value = await self.ui.call(name, args)

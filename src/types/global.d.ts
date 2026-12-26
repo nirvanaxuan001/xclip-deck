@@ -2,6 +2,7 @@
 
 // Decky 插件 API 类型
 declare module "@decky/api" {
+  export function useQuickAccessVisible(): boolean;
   export interface CallableFunction<TArgs extends any[], TReturn> {
     (...args: TArgs): Promise<TReturn>;
   }

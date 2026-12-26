@@ -1,8 +1,8 @@
 import {useEffect, useRef, useState} from "react";
 import {QRCodeCanvas} from "qrcode.react";
 import {pilotVisible} from "./pilotUI";
-import {useQuickAccessVisible,PanelSection, PanelSectionRow, ButtonItem} from "@decky/ui";
-import {callable} from "@decky/api";
+import {useQuickAccessVisible as legacyVisibility, PanelSection, PanelSectionRow, ButtonItem} from "@decky/ui";
+import {callable, useQuickAccessVisible} from "@decky/api";
 
 type Status = {
   mode: "off" | "read" | "control";
@@ -20,6 +20,7 @@ type Status = {
   history?: string[];
   plan?: {plan:string;before:string;index:number;app_id:number;button:string;target:string;approved:boolean};
 };
+const usePanelVisibility = useQuickAccessVisible ?? legacyVisibility;
 const pilot = callable<[string], Status>("pilot_control");
 
 export default function PilotPanel() {
@@ -28,12 +29,12 @@ export default function PilotPanel() {
   const [pending, confirm] = useState("");
   const [token, reveal] = useState("");
   const [error, warn] = useState("");
-  const visible = useQuickAccessVisible();
+  const visible = usePanelVisibility();
   const [network, select] = useState("");
   useEffect(() => {
     pilotVisible(visible);
     if (!visible) { reveal(""); select(""); confirm(""); }
-    return () => pilotVisible(true);
+    return () => pilotVisible(undefined);
   }, [visible]);
   const serial = useRef(0);
   async function run(action: string) {
