@@ -73,7 +73,7 @@ def connected(base, grant):
 
 def status(s):
     if "link" in s:
-        print("等待配对", s["link"], "剩余", int(s["expires"]-time.time()), "秒")
+        print("等待配对 · Codex Cloud", s["mode"], "请求码", s["request"], s["link"], "剩余", int(s["expires"]-time.time()), "秒")
         return
     names = [t["name"] for t in rpc(s, "tools/list", {})["tools"]]
     print(s["base"], "已连接", "控制" if "deck_press" in names else "只读",
@@ -100,6 +100,7 @@ def main():
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("connect").add_argument("url")
     commands.add_parser("status")
+    commands.add_parser("resume")
     commands.add_parser("forget")
     tool = commands.add_parser("call")
     tool.add_argument("name")
@@ -110,6 +111,9 @@ def main():
     elif opts.cmd == "forget":
         STORE.unlink(missing_ok=True)
         print("已清除本机记录。可在 Deck 上立即撤销。")
+    elif opts.cmd == "resume":
+        s = load()
+        wait(s) if "link" in s else status(s)
     elif opts.cmd == "status":
         status(load())
     else:
@@ -117,69 +121,35 @@ def main():
 
 
 def connect(base):
-    import hashlib
-    import secrets
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    data = post(base + "/device/start", {"client_name":"Codex Cloud"})
+    link = data["verification_uri_complete"]
+    prefix = base + "/device/pair?id="
+    if not link.startswith(prefix) or not re.fullmatch(r"[\w-]{43}", link[len(prefix):], re.ASCII):
+        raise SystemExit("配对地址无效")
+    ident = link[len(prefix):]
+    save(dict(base=base, link=link, code=data["device_code"],
+              request="-".join(ident[i:i+4] for i in (0,4,8)),
+              mode="只读" if data["mode"]=="read" else "控制",
+              expires=time.time()+data["expires_in"]))
+    status(load())
+    wait(load())
 
-    state = secrets.token_urlsafe(32)
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    code = None
 
-    class Callback(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            nonlocal code
-            url = parse.urlsplit(self.path)
-            if self.headers.get("Host") != host:
-                return self.send_error(403)
-            if url.path == "/start":
-                self.send_response(302)
-                self.send_header("Location", authorize)
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return
-            q = parse.parse_qs(url.query)
-            if (url.path != "/callback" or q.get("state") != [state]
-                    or q.get("iss") != [base] or len(q.get("code", [])) != 1):
-                return self.send_error(400)
-            code = q["code"][0]
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.end_headers()
-            self.wfile.write("已收到回调，请返回聊天查看连接结果。".encode())
-
-    with HTTPServer(("127.0.0.1", 0), Callback) as server:
-        host = "127.0.0.1:%d" % server.server_port
-        link = "http://" + host + "/start"
-        callback = "http://" + host + "/callback"
-        reg = post(base+"/register", json.dumps({"redirect_uris": [callback]}).encode(),
-                   {"Content-Type": "application/json"})
-        common = dict(client_id=reg["client_id"], redirect_uri=callback, resource=base+"/mcp")
-        authorize = base + "/authorize?" + parse.urlencode(dict(
-            **common, response_type="code", code_challenge_method="S256",
-            code_challenge=challenge, state=state))
-        deadline = time.time()+240
-        save(dict(base=base, link=link, expires=deadline))
-        print("OAuth 客户端已启动，仅在当前云端浏览器打开", link, flush=True)
-        server.timeout = 1
-        while not code and time.time() < deadline:
-            server.handle_request()
-        if not code:
-            raise SystemExit("等待回调超时，请重新连接。")
-    grant = post(base+"/token", dict(**common, grant_type="authorization_code",
-                                      code=code, code_verifier=verifier))
-    connected(base, grant)
+def wait(s):
+    while time.time() < s["expires"]:
+        time.sleep(3)
+        grant = post(s["base"]+"/device/poll", dict(
+            id=s["link"].split("=")[-1], device_code=s["code"]))
+        if grant.get("access_token"):
+            connected(s["base"], grant)
+            return
+    raise SystemExit("配对超时，请重新发起。")
 
 
 if __name__ == "__main__":
     try:
         main()
     except error.HTTPError as exc:
-        raise SystemExit("HTTP %s，请检查 Deck 的会话状态。" % exc.code)
+        raise SystemExit("HTTP %s，请检查 Deck 的会话状态及插件版本。" % exc.code)
     except (OSError, ValueError, KeyError):
         raise SystemExit("无法连接或返回格式错误，请检查 Funnel 和网络。")

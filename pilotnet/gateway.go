@@ -33,6 +33,7 @@ type gateway struct {
 	cfg     config
 	expires time.Time
 	mu      sync.Mutex
+	devices map[string]*device
 	clients map[string]client
 	grant   grant
 	tries   int
@@ -94,6 +95,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			output(w, 200, map[string]any{"issuer": g.base, "authorization_endpoint": g.base + "/authorize", "registration_endpoint": g.base + "/register", "token_endpoint": g.base + "/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}})
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, "/device/") {
+		g.deviceHTTP(w, r)
+		return
 	}
 	var c client
 	if r.URL.Path == "/register" && r.Method == "POST" {
