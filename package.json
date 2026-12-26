@@ -1,6 +1,6 @@
 {
   "name": "xclip-deck",
-  "version": "1.0.4-beta.6",
+  "version": "1.0.4-beta.4",
   "description": "在 Steam Deck 上传文件、同步微信输入法剪贴板",
   "type": "module",
   "scripts": {

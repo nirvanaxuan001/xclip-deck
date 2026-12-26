@@ -86,7 +86,7 @@ export default function PilotPanel() {
           {button("取消方案", () => run("reject"))}
         </>}
         {remote?.network ? <>
-          <div>{remote.network} · {({starting:"正在连接",login:"扫码登录 Tailscale",ready:"等待 AI 或 OAuth 配对",paired:"已配对",error:"连接失败"} as Record<string,string>)[remote.phase]}</div>
+          <div>{remote.network} · {({starting:"正在连接",login:"扫码登录 Tailscale",ready:"等待 OAuth 配对",paired:"已配对",error:"连接失败"} as Record<string,string>)[remote.phase]}</div>
           {remote.error && <small>请检查 Tailscale 登录、MagicDNS、HTTPS 与 Funnel 权限。阶段 {remote.error}</small>}
           {qr && visible && <div data-pilot-private="yes" style={{overflowWrap:"anywhere"}}>
             <QRCodeCanvas value={qr} size={156} includeMargin={true}/>
