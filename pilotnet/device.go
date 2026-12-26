@@ -22,7 +22,6 @@ var pairPage = template.Must(template.New("pair").Parse(`<!doctype html><html la
 <form method="post"><label>Deck 面板的 8 位远程配对码<input name="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" maxlength="8" required></label><button>同意本次连接</button></form>{{end}}</html>`))
 
 func (g *gateway) deviceHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.Method == "POST" && r.ParseForm() != nil {
 		fail(w)
 		return

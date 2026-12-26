@@ -18,6 +18,9 @@ func TestDevice(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
+		if strings.HasPrefix(path, "/device/pair") && w.Header().Get("Referrer-Policy") != "same-origin" {
+			t.Fatal("preserve Origin on browser POST")
+		}
 		if w.Code != want {
 			t.Fatalf("%s status %d", path, w.Code)
 		}

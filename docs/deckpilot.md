@@ -1,4 +1,4 @@
-# DeckPilot Beta 5 · 手机配对与真机验收
+# DeckPilot Beta 6 · 手机配对与真机验收
 
 ## 用手机配对
 
