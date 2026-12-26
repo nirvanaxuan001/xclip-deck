@@ -301,7 +301,9 @@ class DeckPilot:
         self.next_action = clock() + .4
         self.active = asyncio.current_task()
         try:
-            if self.ui and not local_test:
+            # Full-screen capture includes the Steam overlays. The credential
+            # cooldown above applies independently of frontend availability.
+            if self.ui and not local_test and name != "deck_screenshot":
                 guard = await self.ui.send("guard", {})
                 if not self.live() or clock() < self.private_until:
                     raise DeviceError("会话已结束或仍在令牌保护期")

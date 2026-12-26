@@ -108,7 +108,7 @@ export default function PilotPanel() {
         {button(token ? "隐藏令牌" : "显示令牌 20 秒", () => token ? reveal("") : void run("reveal"))}
         {token && visible && <div data-pilot-private="yes" style={{overflowWrap:"anywhere",fontFamily:"monospace"}}>{token}</div>}
       </> : pending ? <>
-        <div>允许读取状态、界面文字、控制器元数据和完整屏幕，可能包含通知和敏感内容。{pending === "control" && "还允许点击和按键，可能触发设置修改或确认操作。"}仅在可信环境开启。</div>
+        <div>允许读取状态、界面文字、控制器元数据和完整屏幕，截图不屏蔽侧边栏、锁屏或敏感页面。{pending === "control" && "还允许点击和按键，可能触发设置修改或确认操作。"}仅在可信环境开启。</div>
         {button("确认开启 10 分钟", () => { void run(pending); confirm(""); })}
         {button("取消", () => confirm(""))}
       </> : <>

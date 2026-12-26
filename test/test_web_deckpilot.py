@@ -88,6 +88,21 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await deckpilot.capture())["mimeType"], "image/png")
         self.assertFalse(paths[0].exists())
 
+    async def test_capture_with_menu_open(self):
+        from unittest.mock import AsyncMock
+        await self.enable("read")
+        self.pilot.ui = deckpilot.Frontend()
+        self.pilot.ui.send = AsyncMock(return_value={"safe": False})
+        image = dict(type="image", mimeType="image/png", data="YWJj")
+        with patch.object(deckpilot, "capabilities", return_value=dict(gamescope_socket=True, gamescopectl=True)), \
+             patch.object(deckpilot, "capture", new=AsyncMock(return_value=image)) as capture:
+            self.assertTrue((await self.call("deck_screenshot"))["result"]["isError"])
+            capture.assert_not_awaited()
+            self.pilot.private_until = 0
+            result = (await self.call("deck_screenshot"))["result"]
+            self.assertEqual(result["content"], [image])
+            self.pilot.ui.send.assert_not_awaited()
+
     async def test_unavailable(self):
         await self.enable("read")
         self.pilot.private_until = 0
