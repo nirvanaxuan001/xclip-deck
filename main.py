@@ -28,6 +28,7 @@ import config
 import utils
 import file_operations
 import server_manager
+import deckpilot
 import server_lifecycle
 import wetype_sync
 
@@ -136,6 +137,7 @@ class Plugin:
         decky.logger.info("xclip-deck plugin initialized")
         config.logger.info("xclip-deck plugin initialized (config logger)")
         self.main_loop = asyncio.get_running_loop()
+        self._pilot = deckpilot.DeckPilot()
         server_lifecycle.init_lifecycle(self)
         
         # Ensure required directories exist
@@ -216,6 +218,8 @@ class Plugin:
         """Plugin unload handler with complete resource cleanup"""
         decky.logger.info("Unloading xclip-deck plugin")
         
+        if hasattr(self, "_pilot"):
+            await self._pilot.manage("stop")
         if hasattr(self, "studio"):
             await asyncio.to_thread(self.studio.stop, True)
 
@@ -373,6 +377,9 @@ class Plugin:
             return await server_lifecycle.change_port(self, port)
         except Exception as e:
             return {"status": "error", "message": str(e)}
+
+    async def pilot_control(self, action: str) -> dict:
+        return await self._pilot.manage(action)
 
     async def studio_control(self, action: str) -> dict:
         return await asyncio.to_thread(self.studio.local, action)

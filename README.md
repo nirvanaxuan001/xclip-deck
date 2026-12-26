@@ -1,5 +1,7 @@
 # XClip Deck - Steam Deck 文件传输 + 微信输入法剪贴板同步
 
+> [DeckPilot 游戏模式 MCP 测试指南](docs/deckpilot.md) · 默认关闭，仅限本机或 SSH 隧道。
+
 [中文](README.md) | [English](README-English.md)
 
 XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传文件、管理文件，并把微信输入法的

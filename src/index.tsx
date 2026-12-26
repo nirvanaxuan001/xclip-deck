@@ -24,6 +24,7 @@ import {
 
 // Declare decky global object
 declare const decky: any;
+import PilotPanel from "./PilotPanel";
 import StudioPanel from "./StudioPanel";
 import { useState, useEffect, useRef } from "react";
 import { FaUpload } from "react-icons/fa";
@@ -1577,6 +1578,7 @@ function ContentBody() {
         )}
       </PanelSection>
       
+      <PilotPanel />
       <StudioPanel copy={async text => {
         if (!await copyViaSteamClient(text)) await copyToClipboard(text, true);
       }} />
