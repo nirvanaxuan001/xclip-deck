@@ -18,7 +18,7 @@ func TestDevice(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
-		if strings.HasPrefix(path, "/device/pair") && w.Header().Get("Referrer-Policy") != "same-origin" {
+		if strings.HasPrefix(path, "/oauth/verify") && w.Header().Get("Referrer-Policy") != "same-origin" {
 			t.Fatal("preserve Origin on browser POST")
 		}
 		if w.Code != want {
@@ -26,26 +26,34 @@ func TestDevice(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	var v struct {
-		URL    string `json:"verification_uri_complete"`
-		Secret string `json:"device_code"`
+	var c client
+	json.Unmarshal([]byte(post("/oauth/register", `{"client_name":"Codex Cloud","grant_types":["`+deviceGrant+`","refresh_token"],"token_endpoint_auth_method":"none"}`, "", 201)), &c)
+	start := func() (string, string, string) {
+		var v map[string]any
+		json.Unmarshal([]byte(post("/oauth/device", "client_id="+c.ID+"&scope=deck:read", "", 200)), &v)
+		u, _ := url.Parse(v["verification_uri_complete"].(string))
+		return u.RequestURI(), "client_id=" + c.ID + "&grant_type=" + deviceGrant + "&device_code=" + v["device_code"].(string), v["user_code"].(string)
 	}
-	if json.Unmarshal([]byte(post("/device/start", "client_name=Codex+Cloud", "", 200)), &v) != nil {
-		t.Fatal("start")
+	check := func(body, reason string) {
+		t.Helper()
+		if !strings.Contains(post("/oauth/token", body, "", 400), reason) {
+			t.Fatal(reason)
+		}
 	}
-	u, _ := url.Parse(v.URL)
-	path := u.RequestURI()
-	poll := u.RawQuery + "&device_code=" + v.Secret
-	post("/device/poll", poll, "", 202)
+	path, poll, _ := start()
+	post(path, "deny=yes", g.base, 200)
+	check(poll, "access_denied")
+	path, poll, id := start()
+	check(poll, "authorization_pending")
+	check(poll, "slow_down")
 	post(path, "pin=12345678", "https://example.com", 403)
 	post(path, "pin=12345678", "", 400)
 	post(path, "pin=12345670", g.base, 200)
-	post("/device/poll", poll, "", 202)
 	post(path, "pin=12345678", g.base, 200)
-	post("/device/poll", poll+"x", "", 410)
-	if !strings.Contains(post("/device/poll", poll, "", 200), "access_token") {
+	check(poll+"x", "expired_token")
+	g.devices[id].next = time.Time{}
+	if !strings.Contains(post("/oauth/token", poll, "", 200), "access_token") {
 		t.Fatal("token")
 	}
-	post("/device/poll", poll, "", 410)
-	post("/device/start", "client_name=Codex+Cloud", "", 410)
+	check(poll, "expired_token")
 }

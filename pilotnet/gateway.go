@@ -20,6 +20,8 @@ import (
 )
 
 type client struct {
+	Name      string   `json:"client_name,omitempty"`
+	Grants    []string `json:"grant_types,omitempty"`
 	Redirects []string `json:"redirect_uris"`
 	ID        string   `json:"client_id"`
 	Auth      string   `json:"token_endpoint_auth_method"`
@@ -92,19 +94,40 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			output(w, 200, map[string]any{"resource": g.base + "/mcp", "authorization_servers": []string{g.base}, "bearer_methods_supported": []string{"header"}})
 			return
 		case "/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/mcp":
-			output(w, 200, map[string]any{"issuer": g.base, "authorization_endpoint": g.base + "/authorize", "registration_endpoint": g.base + "/register", "token_endpoint": g.base + "/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}})
+			output(w, 200, map[string]any{"issuer": g.base, "authorization_endpoint": g.base + "/authorize", "registration_endpoint": g.base + "/oauth/register", "token_endpoint": g.base + "/oauth/token", "device_authorization_endpoint": g.base + "/oauth/device", "scopes_supported": strings.Fields(g.scope()), "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", deviceGrant}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}})
 			return
 		}
 	}
-	if strings.HasPrefix(r.URL.Path, "/device/") {
+	if r.URL.Path == "/oauth/token" {
+		if r.ParseForm() != nil {
+			fail(w)
+			return
+		}
+		if r.PostForm.Get("grant_type") == "authorization_code" {
+			r.URL.Path = "/token"
+		}
+	}
+	if r.URL.Path == "/oauth/register" {
+		r.URL.Path = "/register"
+	}
+	if strings.HasPrefix(r.URL.Path, "/oauth/") {
 		g.deviceHTTP(w, r)
 		return
 	}
 	var c client
 	if r.URL.Path == "/register" && r.Method == "POST" {
-		if json.NewDecoder(r.Body).Decode(&c) != nil || len(c.Redirects) == 0 || len(c.Redirects) > 8 {
+		if json.NewDecoder(r.Body).Decode(&c) != nil || len(c.Redirects) > 8 || len(c.Name) > 80 {
 			fail(w)
 			return
+		}
+		if len(c.Redirects) == 0 {
+			if len(c.Grants) == 0 || c.Grants[0] != deviceGrant || c.Auth != "none" || c.Name == "" {
+				fail(w)
+				return
+			}
+			c.Grants = []string{deviceGrant}
+		} else {
+			c.Grants = nil
 		}
 		for _, s := range c.Redirects {
 			if !callback(s) {

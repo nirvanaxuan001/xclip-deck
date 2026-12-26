@@ -62,8 +62,8 @@ def rpc(s, method, params, ident=1):
     return msg.get("result", {})
 
 
-def connected(base, grant):
-    s = dict(base=base, token=grant["access_token"], expires=time.time()+grant["expires_in"])
+def connected(base, grant, client_id):
+    s = dict(base=base, client_id=client_id, token=grant["access_token"], expires=time.time()+grant["expires_in"])
     rpc(s, "initialize", dict(protocolVersion="2025-03-26", capabilities={},
                               clientInfo=dict(name="DeckPilot Cloud", version="1")))
     rpc(s, "notifications/initialized", {}, None)
@@ -120,29 +120,59 @@ def main():
         call(load(), opts.name, opts.args)
 
 
+DEVICE = "urn:ietf:params:oauth:grant-type:device_code"
+
+
 def connect(base):
-    data = post(base + "/device/start", {"client_name":"Codex Cloud"})
-    link = data["verification_uri_complete"]
-    prefix = base + "/device/pair?id="
-    if not link.startswith(prefix) or not re.fullmatch(r"[\w-]{43}", link[len(prefix):], re.ASCII):
+    with http.open(base+"/.well-known/oauth-authorization-server", timeout=15) as response:
+        meta = json.load(response)
+    for key, path in (("issuer", ""), ("registration_endpoint", "/oauth/register"),
+                      ("device_authorization_endpoint", "/oauth/device"), ("token_endpoint", "/oauth/token")):
+        if meta.get(key) != base + path:
+            raise SystemExit("设备未提供预期的 OAuth 设备授权接口，请核对版本。")
+    scope = " ".join(meta["scopes_supported"])
+    if scope not in ("deck:read", "deck:read deck:control"):
+        raise SystemExit("不支持的权限")
+    reg = post(meta["registration_endpoint"], json.dumps(dict(
+        client_name="Codex Cloud", grant_types=[DEVICE, "refresh_token"],
+        token_endpoint_auth_method="none")).encode(), {"Content-Type":"application/json"})
+    cid = reg["client_id"]
+    data = post(meta["device_authorization_endpoint"], dict(client_id=cid, scope=scope))
+    link, code = data["verification_uri_complete"], data["user_code"]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{14}", code) or link != base+"/oauth/verify?user_code="+code:
         raise SystemExit("配对地址无效")
-    ident = link[len(prefix):]
-    save(dict(base=base, link=link, code=data["device_code"],
-              request="-".join(ident[i:i+4] for i in (0,4,8)),
-              mode="只读" if data["mode"]=="read" else "控制",
+    save(dict(base=base, link=link, code=data["device_code"], client_id=cid,
+              interval=max(5, data.get("interval",5)), request=code, mode=scope,
               expires=time.time()+data["expires_in"]))
     status(load())
     wait(load())
 
 
 def wait(s):
-    while time.time() < s["expires"]:
-        time.sleep(3)
-        grant = post(s["base"]+"/device/poll", dict(
-            id=s["link"].split("=")[-1], device_code=s["code"]))
-        if grant.get("access_token"):
-            connected(s["base"], grant)
-            return
+    while time.time()+s["interval"] < s["expires"]:
+        time.sleep(s["interval"])
+        try:
+            grant = post(s["base"]+"/oauth/token", dict(
+                client_id=s["client_id"], grant_type=DEVICE, device_code=s["code"]))
+        except error.HTTPError as exc:
+            if exc.code != 400:
+                raise
+            grant = json.load(exc)
+        reason = grant.get("error")
+        if reason == "authorization_pending":
+            continue
+        if reason == "slow_down":
+            s["interval"] += 5
+            save(s)
+            continue
+        if reason in ("expired_token", "access_denied"):
+            STORE.unlink(missing_ok=True)
+            raise SystemExit("授权被拒绝或已过期")
+        if reason or not grant.get("access_token"):
+            raise SystemExit("授权失败")
+        connected(s["base"], grant, s["client_id"])
+        return
+    STORE.unlink(missing_ok=True)
     raise SystemExit("配对超时，请重新发起。")
 
 

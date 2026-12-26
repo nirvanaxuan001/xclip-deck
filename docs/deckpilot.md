@@ -1,4 +1,4 @@
-# DeckPilot Beta 7 · 手机配对与真机验收
+# DeckPilot Beta 8 · 手机配对与真机验收
 
 ## 用手机配对
 
@@ -75,3 +75,9 @@ bearer_token_env_var = "DECKPILOT_TOKEN"
 ## 关闭与隐私
 
 「断开远程连接」仅停止网关。本机「立即停止并撤销」同时关闭会话与网关。停止不撤销已经完成的按键或布局修改。Tailscale 登录状态保存在 ~/.local/state/xclip-deck/pilotnet，仅本机用户可读。需要解除设备关联时请在 Tailscale 管理后台移除节点。配对令牌、待批方案和最近八次工具名称仅保存在内存。远端客户端可能保留返回的文字和图片。
+
+## OAuth 2.0 Device Authorization Grant
+
+云端客户端先读取 /.well-known/oauth-authorization-server，在 /oauth/register 注册公开客户端，向 /oauth/device 请求与当前会话匹配的 deck:read 或 deck:read deck:control 权限。助手展示 verification_uri_complete 和 user_code。用户在 /oauth/verify 核对请求并输入 Deck 的 8 位码，授权给客户端。请求码和配对码用途不同。
+
+客户端按 interval 轮询 /oauth/token，遇 slow_down 增加 5 秒，拒绝或过期后停止。可请求注册 refresh_token，网关仅批准 device_code 授权，不续期。原有授权码流程仍可用。两种授权共用本次会话的配对码和失败次数，成功一次即失效。
