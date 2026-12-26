@@ -50,6 +50,20 @@ jobs:
       # ---------------------------------------------------------------------
       # Plugin bundle
       # ---------------------------------------------------------------------
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pilotnet/go.mod
+          cache-dependency-path: pilotnet/go.sum
+      - name: Test and build the isolated DeckPilot gateway
+        working-directory: pilotnet
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go mod verify
+          go test ./...
+          go build -trimpath -ldflags="-s -w" -o ../bin/pilotnet .
+          python3 notices.py > ../bin/pilotnet-notices.txt
+
       - name: Download Decky CLI
         run: |
           mkdir -p cli
@@ -73,6 +87,8 @@ jobs:
           SRC_DIR=$(find /tmp/unpacked -mindepth 1 -maxdepth 1 -type d | head -1)
           cp -R "$SRC_DIR"/* /tmp/repack/xclip-deck
 
+          test -x /tmp/repack/xclip-deck/bin/pilotnet
+          test -s /tmp/repack/xclip-deck/bin/pilotnet-notices.txt
           test -x /tmp/repack/xclip-deck/bin/wxclipd || (echo "bin/wxclipd missing from package" && exit 1)
 
       - name: Upload artifact

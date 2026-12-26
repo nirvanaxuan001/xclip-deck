@@ -24,6 +24,7 @@ import {
 
 // Declare decky global object
 declare const decky: any;
+import {bindPilot} from "./pilotUI";
 import PilotPanel from "./PilotPanel";
 import StudioPanel from "./StudioPanel";
 import { useState, useEffect, useRef } from "react";
@@ -2236,6 +2237,7 @@ const SettingsPage = () => {
 
 export default definePlugin(() => {
   console.log("xclip-deck plugin initializing");
+  const unbindPilot = bindPilot();
   startToastPolling();
   routerHook.addRoute(SETTINGS_ROUTE, SettingsPage);
 
@@ -2295,6 +2297,7 @@ export default definePlugin(() => {
     // The function triggered when your plugin unloads
     onDismount() {
       console.log("Unloading xclip-deck plugin");
+      unbindPilot();
       stopToastPolling();
       routerHook.removeRoute(SETTINGS_ROUTE);
     }

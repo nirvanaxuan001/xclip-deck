@@ -1,5 +1,7 @@
 import {useEffect, useRef, useState} from "react";
-import {PanelSection, PanelSectionRow, ButtonItem} from "@decky/ui";
+import {QRCodeCanvas} from "qrcode.react";
+import {pilotVisible} from "./pilotUI";
+import {useQuickAccessVisible,PanelSection, PanelSectionRow, ButtonItem} from "@decky/ui";
 import {callable} from "@decky/api";
 
 type Status = {
@@ -13,6 +15,10 @@ type Status = {
   message?: string;
   error?: string;
   last: string;
+  pin?: string;
+  remote?: {network:string;phase:string;login?:string;url?:string;error?:string};
+  history?: string[];
+  plan?: {plan:string;before:string;index:number;app_id:number;button:string;target:string;approved:boolean};
 };
 const pilot = callable<[string], Status>("pilot_control");
 
@@ -22,16 +28,24 @@ export default function PilotPanel() {
   const [pending, confirm] = useState("");
   const [token, reveal] = useState("");
   const [error, warn] = useState("");
+  const visible = useQuickAccessVisible();
+  const [network, select] = useState("");
+  useEffect(() => {
+    pilotVisible(visible);
+    if (!visible) { reveal(""); select(""); confirm(""); }
+    return () => pilotVisible(true);
+  }, [visible]);
   const serial = useRef(0);
   async function run(action: string) {
     const number = ++serial.current;
     try {
-      const {token: secret, ...info} = await pilot(action);
+      const {token: secret, pin, ...info} = await pilot(action);
       if (number !== serial.current) return;
       set(info);
       if (action !== "status") warn(info.error || info.message || "");
       if (info.mode === "off" || action === "stop") reveal("");
       if (action === "reveal" && secret) reveal(secret);
+      if (action === "pin" && pin) reveal(pin);
     } catch {
       if (number === serial.current) warn("无法读取 MCP 状态，请检查插件日志");
     }
@@ -51,6 +65,9 @@ export default function PilotPanel() {
     return <PanelSectionRow><ButtonItem layout="below" onClick={action}>{label}</ButtonItem></PanelSectionRow>;
   }
   const on = state && state.mode !== "off";
+  const remote = state?.remote;
+  const qr = remote?.login || remote?.url;
+  const plan = state?.plan;
   return <PanelSection title="DeckPilot · MCP">
     {on && state && <>
       <div>{state.mode === "control" ? "允许导航" : "只读"} · 剩余 {state.seconds} 秒</div>
@@ -63,16 +80,38 @@ export default function PilotPanel() {
     {open && state && <>
       <small>游戏模式套接字 {state.gamescope_socket ? "已检测" : "未检测"} · gamescopectl {state.gamescopectl ? "有" : "缺失"} · xdotool {state.xdotool ? "有" : "缺失"}</small>
       {on ? <>
+        {plan && <>
+          <div>手柄方案 · 游戏 {plan.app_id} · 动作集 {plan.index} · {plan.button} 从 {plan.before} 改为 {plan.target}</div>
+          {!plan.approved && button("批准本次绑定修改", () => run("approve:"+plan.plan))}
+          {button("取消方案", () => run("reject"))}
+        </>}
+        {remote?.network ? <>
+          <div>{remote.network} · {({starting:"正在连接",login:"扫码登录 Tailscale",ready:"等待 OAuth 配对",paired:"已配对",error:"连接失败"} as Record<string,string>)[remote.phase]}</div>
+          {remote.error && <small>请检查 Tailscale 登录、MagicDNS、HTTPS 与 Funnel 权限。阶段 {remote.error}</small>}
+          {qr && visible && <div data-pilot-private="yes" style={{overflowWrap:"anywhere"}}>
+            <QRCodeCanvas value={qr} size={156} includeMargin={true}/>
+            <div>{remote.url || "仅用自己的手机扫码，不要分享登录二维码"}</div>
+          </div>}
+          {remote.phase==="ready" && button("显示远程配对码 20 秒",()=>run("pin"))}
+          {button("断开远程连接",()=>{reveal("");void run("disconnect");})}
+        </> : network ? <>
+          <small>{network==="public"?"Funnel 会将授权入口发布到公网，域名将出现在证书透明度日志。":"仅限 Tailscale 私网，需启用 HTTPS。"}仅转发已配对的 MCP，会保存本机 Tailscale 登录状态。</small>
+          {button("确认连接",()=>{void run(network);select("");})}
+          {button("取消",()=>select(""))}
+        </> : <>
+          {button("连接 Tailscale 私网",()=>select("private"))}
+          {button("连接公网 Funnel",()=>select("public"))}
+        </>}
         <div>http://127.0.0.1:{state.port}/mcp</div>
-        <small>最近请求 {state.last || "无"} · 显示令牌后 25 秒暂停截图和输入。勿将令牌发到聊天。</small>
+        <small>最近请求 {state.history?.slice(-3).join(" · ") || "无"} · 显示令牌后 25 秒暂停截图和输入。勿将令牌发到聊天。</small>
         {button(token ? "隐藏令牌" : "显示令牌 20 秒", () => token ? reveal("") : void run("reveal"))}
-        {token && <div style={{overflowWrap:"anywhere",fontFamily:"monospace"}}>{token}</div>}
+        {token && visible && <div data-pilot-private="yes" style={{overflowWrap:"anywhere",fontFamily:"monospace"}}>{token}</div>}
       </> : pending ? <>
-        <div>允许读取状态和完整屏幕，可能包含通知和敏感内容。{pending === "control" && "还允许向当前焦点窗口发送导航键，可能触发确认操作。"}仅在可信环境开启。</div>
+        <div>允许读取状态、界面文字、控制器元数据和完整屏幕，可能包含通知和敏感内容。{pending === "control" && "还允许点击和按键，可能触发设置修改或确认操作。"}仅在可信环境开启。</div>
         {button("确认开启 10 分钟", () => { void run(pending); confirm(""); })}
         {button("取消", () => confirm(""))}
       </> : <>
-        <small>仅限本机或 SSH 隧道，默认关闭。未连接公网服务。</small>
+        <small>默认仅本机。开启后可单独连接 Tailscale。</small>
         {button("测试截图并丢弃", () => run("test"))}
         {button("只读 · 状态与截图", () => confirm("read"))}
         {button("控制 · 另允许导航键", () => confirm("control"))}

@@ -107,6 +107,57 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
                 async with MCPClient(rx, tx) as client:
                     self.assertEqual((await client.initialize()).serverInfo.name, "DeckPilot")
                     self.assertEqual({t.name for t in (await client.list_tools()).tools},
-                                     set(deckpilot.DESCRIPTIONS))
+                                     set(deckpilot.DESCRIPTIONS) - set(deckpilot.SCHEMAS))
                     self.assertFalse((await client.call_tool("deck_status", {})).isError)
                     self.assertFalse((await client.call_tool("deck_stop", {})).isError)
+
+class FrontendTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proposal_and_consent(self):
+        from unittest.mock import AsyncMock
+        p = deckpilot.DeckPilot(frontend=True)
+        p.key = "local"
+        p.deadline = deckpilot.clock() + 100
+        ui = p.ui
+        ui.send = AsyncMock(side_effect=[{"before": "A", "stamp": "fresh", "index": 0}, {"verified_in_editor": True},
+                                           {"before": "B", "stamp": "next", "index": 0}])
+        args = dict(app_id=42, button="R4", target="B")
+        self.assertTrue(deckpilot.valid("controller_preview", args))
+        self.assertFalse(deckpilot.valid("controller_preview", dict(args, app_id=True)))
+        self.assertFalse(deckpilot.valid("controller_preview", dict(args, extra="untrusted")))
+        preview = await ui.call("controller_preview", args)
+        self.assertNotIn("stamp", preview)
+        claim = {"plan": preview["plan"]}
+        await p.manage("approve:stale")
+        self.assertIn("error", await ui.call("controller_apply", claim))
+        await p.manage("approve:"+claim["plan"])
+        self.assertTrue((await ui.call("controller_apply", claim))["verified_in_editor"])
+        self.assertIn("error", await ui.call("controller_apply", claim))
+        self.assertEqual(ui.send.await_count, 2)
+        undo = await ui.call("controller_undo_preview", {})
+        self.assertEqual(undo["target"], "A")
+        self.assertFalse(undo["approved"])
+        ui.clear()
+        self.assertIsNone(ui.last_edit)
+
+    async def test_local_only_secrets_and_guard(self):
+        from unittest.mock import AsyncMock
+        p = deckpilot.DeckPilot(frontend=True)
+        p.remote.info = {"login": "private"}
+        p.remote.pin = "12345678"
+        self.assertNotIn("private", (await p.invoke("deck_status", {}))["text"])
+        self.assertNotIn("12345678", (await p.invoke("deck_status", {}))["text"])
+        p.ui.send = AsyncMock(return_value={"safe":False})
+        with self.assertRaises(deckpilot.DeviceError):
+            await p.invoke("deck_ui_tree", {})
+        p.ui.send.assert_awaited_once_with("guard", {})
+
+    async def test_correlated_reply(self):
+        import decky
+        ui = deckpilot.Frontend()
+        async def emit(name, payload):
+            self.assertEqual(name, "deckpilot_ui")
+            ui.complete("stale", {"safe":True})
+            ui.complete(payload[0]["id"], {"safe":False})
+        with patch.object(decky, "emit", side_effect=emit):
+            self.assertFalse((await ui.send("guard", {}))["safe"])
+        self.assertFalse(ui.waiting)

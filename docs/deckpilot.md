@@ -1,25 +1,57 @@
-# DeckPilot · 游戏模式 MCP 预览
+# DeckPilot Beta 4 · 一次验收指南
 
-首次安装后默认关闭。只在 Deck 本机 127.0.0.1:59272 监听，独立于文件服务。无需打开 59271。此版没有公网入口、Tailscale、OAuth 或安卓 ChatGPT 自动接入。
+在 Decky 从 ZIP 安装 GitHub 预发布附件。进入游戏模式 → 快速访问菜单（QAM）→ XClip Deck → DeckPilot → 连接设置与自检。服务默认关闭，不需要开启 XClip 文件服务。建议测试期间关闭文件服务，尤其避免在非可信网络开放原有文件管理和终端。
 
-## 先在 Deck 上验证
+## 先验证本机
 
-1. 在游戏模式的 Decky 面板打开 XClip Deck → DeckPilot → 连接设置与自检。检查 Gamescope 会话套接字、gamescopectl 和 xdotool 三个指示项。它们只表示检测到对应文件。
-2. 在不含敏感信息的界面点击「测试截图并丢弃」。插件请求 Gamescope 全图层截图，在私有临时目录检查 PNG 文件头和结尾后清理。此步骤不会把图片交给客户端。成功只表示拿到了 PNG，需另行验证图层。缺失组件时无需关闭 SteamOS 只读保护。
-3. 若需要接入 MCP，先选「只读」并确认。授权有效期十分钟，休眠计入时长。显示令牌后 25 秒内暂停截图和按键。不要把令牌发到聊天、粘贴到网页或存入仓库。客户端可能保存或上传返回的图片。
-4. 在面板点「立即停止并撤销」可中断会话。再次开启时会换新令牌。不要在输入密码、支付或处理私密内容时开启。当前没有自动识别敏感页面的功能。
+1. 记录游戏模式套接字、gamescopectl、xdotool 的检测结果。只表示文件存在。打开无私人信息的页面，点击「测试截图并丢弃」。成功表示已拿到完整 PNG 文件，图层内容另行确认。不要关闭 SteamOS 只读保护。
+2. 选择只读，确认开启 10 分钟。休眠时间也计算在内。只读允许读取完整屏幕、可见控件文字及手柄绑定。不要在付款、私聊、输入密码或展示个人信息时开启。
+3. 若已有本机 MCP 客户端或 SSH 隧道，直接使用下方的本地连接步骤。远程测试则继续下一节。未开启远程连接时不会启动 Tailscale。
 
-## 客户端
+## 从远端连接
 
-本机使用支持 Streamable HTTP 的 MCP 客户端。若已有通过身份验证的 SSH 连接，可在运行 MCP 客户端的电脑开启临时隧道（替换 DECK_IP，用户名按实际情况调整）。
+1. 在面板中点「连接 Tailscale 私网」，首测优先用此方式。确认后由内置 pilotnet 以独立节点身份运行。使用自己的手机扫描登录二维码，在 Tailscale 允许加入设备。需启用 MagicDNS 和 HTTPS 证书。私网访问要求调用工具的机器也能访问该 Tailnet，只有手机加入不能让云端客户端获得访问权。
+2. 要测试云端 MCP，先断开私网，再明确选择「连接公网 Funnel」。需账号、网络和 tailnet 策略允许 [Funnel](https://tailscale.com/kb/1223/funnel)。Funnel 会公开 HTTPS 地址，证书域名可见。网关仅提供 OAuth 和 /mcp，不代理文件服务。不要对外转发 59271 或 59272。
+3. 在支持 Streamable HTTP、动态客户端注册、OAuth 授权码 + PKCE S256 的客户端新建远程 MCP。填写面板显示的完整 https://…ts.net/mcp。二维码为地址文本，直接用浏览器打开可能显示未授权。首次签发证书需要时间。
+4. 客户端打开授权网页后，核对网页域名与面板一致、回调地址属于发起连接的客户端。在 Deck 上显示远程配对码，只在该授权页输入 8 位码。绝不把登录二维码、授权码、令牌或含它们的截图发给 AI。五次输错或配对中断时断开远程连接再开启。
+5. 收起 QAM，等显示码后 25 秒，再请求截图和操作。QAM 展开、锁屏或识别到敏感页面时工具可能被拒绝。检测只覆盖 Decky 可见的部分页面，不能可靠识别所有游戏和系统弹窗。
+6. 一次连接只发一个授权，最长到本机会话结束，不提供 refresh token。重新开启网关后需重新注册，客户端若缓存了旧注册信息请删除旧连接再添加。支持 ChatGPT 的 https://chatgpt.com/connector_platform_oauth_redirect、Claude 的 https://claude.ai/api/mcp/auth_callback 和带端口的 HTTP 回环 IP 回调 /、/callback、/oauth/callback。其他地址默认拒绝。手机 App 是否能添加此类连接器取决于客户端和账户设置。当前对话不会自动接入。
+
+## 一次集中验收
+
+| 检查 | 操作 | 通过标准 |
+| --- | --- | --- |
+| 只读隔离 | tools/list、deck_status | 只读只有状态、截图、控件列表、布局读取、停止五项 |
+| 画面 | 在主页、设置、游戏内 Steam 覆盖层分别调用 deck_screenshot | 图层正确、文字可读。QAM 展开时保护性拒绝属预期 |
+| 私网与公网 | 分别建立连接并调用 deck_status | 仅正确配对后可用，断开后旧授权失效 |
+| 导航 | 停止，再启动控制模式并重新配对。依次调用 deck_navigate 到 library、settings，deck_ui_tree，再用 deck_press 向下和 deck_back | 核对实际页面变化，不只看返回成功 |
+| 控件 | 从最新控件树取一个无风险节点，用 deck_click 激活 | 文本或位置遮挡变化、节点已用、超过 15 秒时拒绝 |
+| 手柄 | 用下面的流程改一个可恢复的测试布局 | 原值与预览一致，拒绝旧方案，确认后回读，退出重进核实保存 |
+| 停止 | 本机立即停止，重连后再试 deck_stop，最后验证十分钟到期 | 旧客户端无法操作，端口关闭，远程进程退出 |
+
+首次验收反馈只需提供 SteamOS 和 Steam 客户端版本、LCD/OLED、失败步骤、脱敏错误提示。不要贴授权页面。
+
+## Steam Input 流程
+
+先复制一份测试布局，记下原值。使用已绑定单个游戏手柄按钮的 L4、R4、L5 或 R5。Steam UI 内部接口随客户端变化，优先选择非关键单机游戏。以下为给 MCP 客户端的操作示例。
+
+1. 调用 controller_open，参数 app_id 为实际 Steam 游戏编号。若只打开了布局页，进入编辑布局，选择基础动作集。
+2. controller_read 使用相同 app_id。null 表示没有简单绑定或无法识别。预览、继承、多重绑定、动作层和空背键不自动写入。
+3. controller_preview 使用 app_id、button 和 target，例如 L4 改为 B。目标可选 A、B、X、Y、LB、RB、L3、R3、Up、Down、Left、Right。
+4. 本人在 DeckPilot 面板核对游戏、动作集和旧值后批准，收起 QAM。客户端调用 controller_apply 并传入预览返回的 plan。每次批准只消费一次。失败时先核实结果，不自动重试。
+5. 回读通过仅说明编辑器中显示新值。退出重进检查保存和 Steam Cloud 同步。会话内如需撤销，保持原动作集，调用 controller_undo_preview，重新批准后用新 plan 调用 controller_apply。仅保留最近一次成功回读的修改，不替代布局备份。
+
+界面工具只返回当前 Steam 文档的可见控件子集，不解析任意游戏内部 UI。导航页为 home、library、settings、steam、qam、close。打开 QAM 后请用实体按键收起。按键工具使用 xdotool 或 SteamClient.Input 键盘接口，仅支持方向、确认和返回，不包含任意脚本或游戏宏。
+
+## 本地连接
+
+支持非浏览器 MCP 客户端。若已有 SSH，可在客户端电脑运行以下命令，将 DECK_IP 替换为 Deck 地址。
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:59272:127.0.0.1:59272 deck@DECK_IP
 ```
 
-在客户端配置 HTTP 地址 `http://127.0.0.1:59272/mcp`。在客户端的凭据设置中填写短期 Bearer 令牌。只支持非浏览器客户端，拒绝带 Origin 的请求。不要将任一端口暴露到公网。隧道只对运行该隧道的电脑生效。结束后关闭隧道。
-
-可选的 Codex CLI 配置示例。在客户端环境中通过安全输入设置 DECKPILOT_TOKEN，令牌轮换后重新加载客户端。
+客户端连接 http://127.0.0.1:59272/mcp，凭据使用面板显示的本机 Bearer 令牌。本机端口不接受有 Origin 的浏览器请求。可选 Codex CLI 配置如下，在客户端环境中安全设置 DECKPILOT_TOKEN。
 
 ```toml
 [mcp_servers.deckpilot]
@@ -27,12 +59,6 @@ url = "http://127.0.0.1:59272/mcp"
 bearer_token_env_var = "DECKPILOT_TOKEN"
 ```
 
-| 工具 | 行为 |
-| --- | --- |
-| deck_status | 会话剩余秒数、权限、最近请求名和本机组件检测 |
-| deck_screenshot | 请求 gamescopectl screenshot 的 full_composition 模式，返回 PNG，最大 8 MiB |
-| deck_stop | 立即撤销令牌，随后停止监听 |
-| deck_press | 仅控制模式，key 可选 up、down、left、right、confirm、back |
-| deck_back | 仅控制模式，向前台发送 Escape |
+## 关闭与隐私
 
-导航依赖 /usr/bin/xdotool 和 X11 焦点，confirm 使用 Return。不会创建虚拟手柄。Steam UI 是否接收按键需真机验证，发送成功不代表目标界面已改变。请先在安全页面测试单个方向键，确认焦点再继续。截图与按键串行执行，两次开始时间至少间隔 400 毫秒。无任意命令、坐标点击或宏执行工具。
+「断开远程连接」仅停止网关。本机「立即停止并撤销」同时关闭会话与网关。停止不撤销已经完成的按键或布局修改。Tailscale 登录状态保存在 ~/.local/state/xclip-deck/pilotnet，仅本机用户可读。需要解除设备关联时请在 Tailscale 管理后台移除节点。配对令牌、待批方案和最近八次工具名称仅保存在内存。远端客户端可能保留返回的文字和图片。

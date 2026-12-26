@@ -1,6 +1,6 @@
 # XClip Deck - Steam Deck 文件传输 + 微信输入法剪贴板同步
 
-> [DeckPilot 游戏模式 MCP 测试指南](docs/deckpilot.md) · 默认关闭，仅限本机或 SSH 隧道。
+> [DeckPilot 游戏模式 MCP 测试指南](docs/deckpilot.md) · 默认关闭，可选 Tailscale 私网和 Funnel。
 
 [中文](README.md) | [English](README-English.md)
 

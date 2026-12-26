@@ -137,7 +137,7 @@ class Plugin:
         decky.logger.info("xclip-deck plugin initialized")
         config.logger.info("xclip-deck plugin initialized (config logger)")
         self.main_loop = asyncio.get_running_loop()
-        self._pilot = deckpilot.DeckPilot()
+        self._pilot = deckpilot.DeckPilot(frontend=True)
         server_lifecycle.init_lifecycle(self)
         
         # Ensure required directories exist
@@ -377,6 +377,9 @@ class Plugin:
             return await server_lifecycle.change_port(self, port)
         except Exception as e:
             return {"status": "error", "message": str(e)}
+
+    async def pilot_reply(self, nonce: str, data: dict):
+        self._pilot.ui.complete(nonce, data)
 
     async def pilot_control(self, action: str) -> dict:
         return await self._pilot.manage(action)

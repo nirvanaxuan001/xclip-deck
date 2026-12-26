@@ -59,3 +59,7 @@ cli/decky
 # Local cross-build workspace (zig / rustup / cargo / conda cache)
 .dbuild/
 .conda-pkgs/
+
+# Built from pilotnet by CI
+/bin/pilotnet
+/bin/pilotnet-notices.txt

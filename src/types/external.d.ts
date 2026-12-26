@@ -86,6 +86,8 @@ declare module "@decky/ui" {
   export const Tabs: any;
   export const gamepadTabbedPageClasses: any;
   export const ProgressBar: any;
+  export function findSP(): Window | undefined;
+  export function useQuickAccessVisible(): boolean;
   export const Navigation: any;
   export const Router: any;
 }
