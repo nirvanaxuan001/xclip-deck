@@ -81,3 +81,10 @@ bearer_token_env_var = "DECKPILOT_TOKEN"
 云端客户端先读取 /.well-known/oauth-authorization-server，在 /oauth/register 注册公开客户端，向 /oauth/device 请求与当前会话匹配的 deck:read 或 deck:read deck:control 权限。助手展示 verification_uri_complete 和 user_code。用户在 /oauth/verify 核对请求并输入 Deck 的 8 位码，授权给客户端。请求码和配对码用途不同。
 
 客户端按 interval 轮询 /oauth/token，遇 slow_down 增加 5 秒，拒绝或过期后停止。可请求注册 refresh_token，网关仅批准 device_code 授权，不续期。原有授权码流程仍可用。两种授权共用本次会话的配对码和失败次数，成功一次即失效。
+
+## 待办 · Steam Input 批量配置与宏生成
+
+- [ ] 让助手一次提交游戏 App ID、动作集、触发键和有序指令，由 Deck 本地生成配置，减少逐键远程操作。
+- [ ] 优先验证 Steam Input 编辑、保存和导出接口。评估 VDF 导入方式及 Steam 自动保存、云同步覆盖风险。
+- [ ] 写入前展示差异并备份，校验游戏和布局版本，保留无关绑定。写入后重新打开布局核对，支持恢复。
+- [ ] 使用独立测试布局验证 L4 依次触发 X、等待 200 毫秒、A、等待 100 毫秒、B。核实实机顺序和时间精度，明确提示不支持的步骤。
