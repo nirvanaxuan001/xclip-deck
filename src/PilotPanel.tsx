@@ -8,7 +8,7 @@ import {callable, useQuickAccessVisible} from "@decky/api";
 type Status = {
   mode: "off" | "read" | "control";
   port: number;
-  seconds: number;
+  seconds: number | null;
   gamescope_socket: boolean;
   gamescopectl: boolean;
   xdotool: boolean;
@@ -74,7 +74,7 @@ export default function PilotPanel({menu}:{menu:Menu}) {
   return <>
     <FeatureButton menu={menu} id="pilot" label="DeckPilot · MCP" status={on ? (remote?.phase === "paired" ? "已配对" : "运行中") : undefined}/>
     {on && state && <>
-      <div>{state.mode === "control" ? "允许导航" : "只读"} · 剩余 {state.seconds} 秒</div>
+      <div>{state.mode === "control" ? "允许导航" : "只读"} · 持续至手动停止</div>
       {button("立即停止并撤销", () => { reveal(""); void run("stop"); })}
     </>}
     {error && <div>{error}</div>}
@@ -108,8 +108,8 @@ export default function PilotPanel({menu}:{menu:Menu}) {
         {button(token ? "隐藏令牌" : "显示令牌 20 秒", () => token ? reveal("") : void run("reveal"))}
         {token && visible && <div data-pilot-private="yes" style={{overflowWrap:"anywhere",fontFamily:"monospace"}}>{token}</div>}
       </> : pending ? <>
-        <div>允许读取状态、界面文字、控制器元数据和完整屏幕，截图不屏蔽侧边栏、锁屏或敏感页面。{pending === "control" && "还允许点击和按键，可能触发设置修改或确认操作。"}仅在可信环境开启。</div>
-        {button("确认开启 10 分钟", () => { void run(pending); confirm(""); })}
+        <div>允许读取状态、界面文字、控制器元数据和完整屏幕，截图不屏蔽侧边栏、锁屏或敏感页面。{pending === "control" && "还允许点击和按键，可能触发设置修改或确认操作。"}授权持续至手动撤销或服务退出。仅在可信环境开启。</div>
+        {button("确认开启 · 不自动到期", () => { void run(pending); confirm(""); })}
         {button("取消", () => confirm(""))}
       </> : <>
         <small>默认仅本机。开启后可单独连接 Tailscale。</small>

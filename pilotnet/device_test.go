@@ -10,7 +10,7 @@ import (
 )
 
 func TestDevice(t *testing.T) {
-	g := newGateway("https://deck.test", config{Pin: "12345678", Mode: "read"}, time.Now().Add(time.Minute))
+	g := newGateway("https://deck.test", config{Pin: "12345678", Mode: "read"}, time.Time{})
 	post := func(path, body, origin string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest("POST", g.base+path, strings.NewReader(body))
@@ -52,7 +52,8 @@ func TestDevice(t *testing.T) {
 	post(path, "pin=12345678", g.base, 200)
 	check(poll+"x", "expired_token")
 	g.devices[id].next = time.Time{}
-	if !strings.Contains(post("/oauth/token", poll, "", 200), "access_token") {
+	token := post("/oauth/token", poll, "", 200)
+	if strings.Contains(token, "expires_in") || !strings.Contains(token, "access_token") {
 		t.Fatal("token")
 	}
 	check(poll, "expired_token")

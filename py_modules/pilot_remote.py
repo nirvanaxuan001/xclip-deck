@@ -13,7 +13,7 @@ class Remote:
         self.info = {}
         self.pin = ""
 
-    async def start(self, public, key, mode, seconds):
+    async def start(self, public, key, mode):
         if self.proc:
             return "请先断开原远程连接"
         state = Path.home() / ".local/state/xclip-deck/pilotnet"
@@ -30,7 +30,7 @@ class Remote:
             self.info = {"network": "Funnel" if public else "Tailnet", "phase": "starting"}
             self.pin = f"{secrets.randbelow(10**8):08}"
             self.reader = asyncio.create_task(self.watch(self.proc))
-            data = dict(Key=key, Pin=self.pin, Mode=mode, Seconds=seconds, Public=public)
+            data = dict(Key=key, Pin=self.pin, Mode=mode, Public=public)
             self.proc.stdin.write(json.dumps(data).encode() + b"\n")
             await self.proc.stdin.drain()
         except OSError:

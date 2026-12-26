@@ -30,7 +30,7 @@ func (g *gateway) scope() string {
 var pairPage = template.Must(template.New("pair").Parse(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DeckPilot 配对</title>
 <style>body{font:18px/1.6 system-ui;background:#0e1925;color:white;max-width:420px;margin:8vh auto;padding:22px}input,button{display:block;width:100%;box-sizing:border-box;font:inherit;border-radius:10px;border:0;padding:12px;margin:16px 0}button{background:#84e2cf}b{color:#84e2cf}</style>
 <h1>DeckPilot</h1>{{if .Denied}}已拒绝授权。{{else if .Done}}<p>授权完成。可关闭此页，收起 Deck 快速菜单并返回聊天。</p>{{else}}
-<b>客户端 · {{.Name}}（自报）</b><p>请求码 <strong>{{.Request}}</strong><br>权限 · {{if .Control}}控制{{else}}只读{{end}}<br>剩余 {{.Remaining}} 秒（打开时）</p><p>请核对聊天中的请求码。请求码无需输入。</p><p>仅在自己发起连接并核对 Deck 域名后继续。允许此请求读取完整画面、状态、界面文字和手柄布局{{if .Control}}，并允许按键、点击和发起布局修改{{end}}。可在 Deck 随时撤销。</p>
+<b>客户端 · {{.Name}}（自报）</b><p>请求码 <strong>{{.Request}}</strong><br>权限 · {{if .Control}}控制{{else}}只读{{end}}<br>{{if .Remaining}}剩余 {{.Remaining}} 秒{{else}}持续至手动撤销或服务退出{{end}}</p><p>请核对聊天中的请求码。请求码无需输入。</p><p>仅在自己发起连接并核对 Deck 域名后继续。允许此请求读取完整画面、状态、界面文字和手柄布局{{if .Control}}，并允许按键、点击和发起布局修改{{end}}。可在 Deck 随时撤销。</p>
 {{if .Invalid}}<p>配对码不正确，请重新核对。</p>{{end}}
 <form method="post"><label>Deck 面板的 8 位远程配对码<input name="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" maxlength="8" required></label><button>同意本次连接</button><button name="deny" value="yes" formnovalidate>拒绝</button></form>{{end}}</html>`))
 
@@ -43,12 +43,12 @@ func (g *gateway) deviceHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.mu.Unlock()
 	now := time.Now()
 	for id, d := range g.devices {
-		if !now.Before(d.until) {
+		if !d.until.IsZero() && !now.Before(d.until) {
 			delete(g.devices, id)
 		}
 	}
 	oauthErr := func(reason string) { output(w, 400, map[string]string{"error": reason}) }
-	if !now.Before(g.expires) || g.token != "" {
+	if !g.expires.IsZero() && !now.Before(g.expires) || g.token != "" {
 		if r.URL.Path == "/oauth/token" {
 			oauthErr("expired_token")
 			return
@@ -83,7 +83,13 @@ func (g *gateway) deviceHTTP(w http.ResponseWriter, r *http.Request) {
 		id := raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
 		d := &device{client: cid, interval: 5 * time.Second, secret: nonce(), until: g.expires}
 		g.devices[id] = d
-		output(w, 200, map[string]any{"interval": 5, "user_code": id, "verification_uri": g.base + "/oauth/verify", "verification_uri_complete": g.base + "/oauth/verify?user_code=" + id, "device_code": d.secret, "expires_in": int(time.Until(g.expires).Seconds()), "mode": g.cfg.Mode})
+		// RFC 8628 requires a numeric lifetime for the device code. Give
+		// generic clients a compatible hint; server lifetime follows the session.
+		ttl := 2147483647
+		if !g.expires.IsZero() {
+			ttl = int(time.Until(g.expires).Seconds())
+		}
+		output(w, 200, map[string]any{"until_revoked": g.expires.IsZero(), "interval": 5, "user_code": id, "verification_uri": g.base + "/oauth/verify", "verification_uri_complete": g.base + "/oauth/verify?user_code=" + id, "device_code": d.secret, "expires_in": ttl, "mode": g.cfg.Mode})
 	case "/oauth/verify":
 		id := r.URL.Query().Get("user_code")
 		if id == "" && r.Method == "GET" {
@@ -102,7 +108,10 @@ func (g *gateway) deviceHTTP(w http.ResponseWriter, r *http.Request) {
 			Request                string
 			Remaining              int
 			Control, Invalid, Done bool
-		}{Name: g.clients[d.client].Name, Request: id, Remaining: int(time.Until(d.until).Seconds()), Control: g.cfg.Mode == "control"}
+		}{Name: g.clients[d.client].Name, Request: id, Control: g.cfg.Mode == "control"}
+		if !d.until.IsZero() {
+			page.Remaining = int(time.Until(d.until).Seconds())
+		}
 		if r.Method == "POST" && r.Header.Get("Origin") == g.base {
 			if r.PostForm.Get("deny") == "yes" {
 				d.denied = true
@@ -159,7 +168,7 @@ func (g *gateway) deviceHTTP(w http.ResponseWriter, r *http.Request) {
 		g.devices = nil
 		g.token = nonce()
 		event("paired", "ok")
-		output(w, 200, map[string]any{"access_token": g.token, "token_type": "Bearer", "scope": g.scope(), "expires_in": int(time.Until(g.expires).Seconds())})
+		g.returnToken(w)
 	default:
 		http.NotFound(w, r)
 	}

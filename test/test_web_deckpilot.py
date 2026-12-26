@@ -60,6 +60,15 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             send.assert_awaited_once_with("/usr/bin/xdotool", "key", "Escape")
             self.assertTrue((await self.call("deck_press", key="up"))["result"]["isError"])
 
+    async def test_manual_session_survives_clock_jump(self):
+        await self.enable("read")
+        with patch.object(deckpilot, "clock", return_value=deckpilot.clock()+86400):
+            self.assertTrue(self.pilot.live())
+            self.assertIsNone(self.pilot.status()["seconds"])
+            self.assertFalse((await self.call("deck_status"))["result"]["isError"])
+        await self.pilot.manage("stop")
+        self.assertFalse(self.pilot.live())
+
     async def test_expiry_and_stop(self):
         await self.enable("control")
         self.assertFalse((await self.call("deck_stop"))["result"]["isError"])

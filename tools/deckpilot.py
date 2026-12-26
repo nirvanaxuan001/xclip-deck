@@ -31,7 +31,7 @@ def load():
     if not STORE.exists():
         raise SystemExit("未启动，请先连接 Deck。")
     state = json.loads(STORE.read_text())
-    if time.time() >= state["expires"]:
+    if state["expires"] is not None and time.time() >= state["expires"]:
         STORE.unlink(missing_ok=True)
         raise SystemExit("连接已过期，请重新配对。")
     return state
@@ -63,7 +63,7 @@ def rpc(s, method, params, ident=1):
 
 
 def connected(base, grant, client_id):
-    s = dict(base=base, client_id=client_id, token=grant["access_token"], expires=time.time()+grant["expires_in"])
+    s = dict(base=base, client_id=client_id, token=grant["access_token"], expires=time.time()+grant["expires_in"] if "expires_in" in grant else None)
     rpc(s, "initialize", dict(protocolVersion="2025-03-26", capabilities={},
                               clientInfo=dict(name="DeckPilot Cloud", version="1")))
     rpc(s, "notifications/initialized", {}, None)
@@ -72,12 +72,13 @@ def connected(base, grant, client_id):
 
 
 def status(s):
+    lifetime = "持续至撤销或服务退出" if s["expires"] is None else f"剩余约 {max(0,int(s['expires']-time.time()))} 秒"
     if "link" in s:
-        print("等待配对 · Codex Cloud", s["mode"], "请求码", s["request"], s["link"], "剩余", int(s["expires"]-time.time()), "秒")
+        print("等待配对 · Codex Cloud", s["mode"], "请求码", s["request"], s["link"], lifetime)
         return
     names = [t["name"] for t in rpc(s, "tools/list", {})["tools"]]
     print(s["base"], "已连接", "控制" if "deck_press" in names else "只读",
-          "剩余约", max(0, int(s["expires"]-time.time())), "秒", *names)
+          lifetime, *names)
 
 
 def call(s, name, args):
@@ -143,13 +144,13 @@ def connect(base):
         raise SystemExit("配对地址无效")
     save(dict(base=base, link=link, code=data["device_code"], client_id=cid,
               interval=max(5, data.get("interval",5)), request=code, mode=scope,
-              expires=time.time()+data["expires_in"]))
+              expires=None if data.get("until_revoked") else time.time()+data["expires_in"]))
     status(load())
     wait(load())
 
 
 def wait(s):
-    while time.time()+s["interval"] < s["expires"]:
+    while s["expires"] is None or time.time()+s["interval"] < s["expires"]:
         time.sleep(s["interval"])
         try:
             grant = post(s["base"]+"/oauth/token", dict(

@@ -79,7 +79,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if "https://"+r.Host != g.base || time.Now().After(g.expires) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != g.base) {
+	if "https://"+r.Host != g.base || (!g.expires.IsZero() && time.Now().After(g.expires)) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != g.base) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
@@ -204,7 +204,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.grant = grant{}
 	g.token = nonce()
 	event("paired", "ok")
-	output(w, 200, map[string]any{"access_token": g.token, "token_type": "Bearer", "expires_in": int(time.Until(g.expires).Seconds())})
+	g.returnToken(w)
 }
 func (g *gateway) resource(q url.Values) bool {
 	return len(q["resource"]) == 0 || len(q["resource"]) == 1 && q.Get("resource") == g.base+"/mcp"
@@ -248,4 +248,13 @@ func (g *gateway) mcp(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, res.Body)
+}
+
+// A zero deadline follows the lifetime of the Decky session and its parent pipe.
+func (g *gateway) returnToken(w http.ResponseWriter) {
+	data := map[string]any{"access_token": g.token, "token_type": "Bearer", "scope": g.scope()}
+	if !g.expires.IsZero() {
+		data["expires_in"] = int(time.Until(g.expires).Seconds())
+	}
+	output(w, 200, data)
 }

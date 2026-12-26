@@ -138,11 +138,11 @@ class DeckPilot:
         self.private_until = 0
 
     def live(self):
-        return bool(self.key) and clock() < self.deadline
+        return bool(self.key) and (self.deadline is None or clock() < self.deadline)
 
     def status(self):
         return dict(mode=self.mode if self.live() else "off", port=self.port,
-                    seconds=max(0, int(self.deadline-clock())), last=self.last,
+                    seconds=None if self.deadline is None else max(0, int(self.deadline-clock())), last=self.last,
                     **capabilities())
 
     async def manage(self, action):
@@ -173,14 +173,13 @@ class DeckPilot:
                 self.runner = runner
                 self.mode = action
                 self.key = secrets.token_hex(16)
-                self.deadline = clock() + 600
+                self.deadline = None
                 self.last = ""
                 self.history.clear()
                 self.timer = asyncio.create_task(self.expire())
             error = ""
             if action in ("private", "public") and self.live() and self.port == PORT:
-                error = await self.remote.start(action == "public", self.key, self.mode,
-                                                int(self.deadline-clock()))
+                error = await self.remote.start(action == "public", self.key, self.mode)
             if action == "disconnect":
                 if self.ui:
                     self.ui.clear()

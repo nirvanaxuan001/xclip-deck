@@ -22,7 +22,6 @@ import (
 type config struct {
 	Key, Pin, Mode string
 	Public         bool
-	Seconds        int
 }
 
 func event(kind, value string) {
@@ -34,12 +33,12 @@ func main() {
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadBytes('\n')
 	var c config
-	if err != nil || json.Unmarshal(line, &c) != nil || len(c.Key) != 32 || len(c.Pin) != 8 || c.Seconds < 1 || c.Seconds > 600 || (c.Mode != "control" && c.Mode != "read") {
+	if err != nil || json.Unmarshal(line, &c) != nil || len(c.Key) != 32 || len(c.Pin) != 8 || (c.Mode != "control" && c.Mode != "read") {
 		return
 	}
 	parent, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(parent, time.Duration(c.Seconds)*time.Second)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	go func() { io.Copy(io.Discard, reader); cancel() }()
 	s := &tsnet.Server{Hostname: "xclip-deck", Dir: os.Getenv("PILOT_STATE"), UserLogf: func(string, ...any) {}, Logf: func(string, ...any) {}}
@@ -92,8 +91,8 @@ func main() {
 	}
 	defer l.Close()
 	host := strings.TrimSuffix(domains[0], ".")
-	deadline, _ := ctx.Deadline()
-	gateway := newGateway("https://"+host, c, deadline)
+
+	gateway := newGateway("https://"+host, c, time.Time{})
 	server := &http.Server{Handler: gateway, ReadTimeout: 12 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 16384}
 	go func() { <-ctx.Done(); server.Close() }()
 	event("ready", gateway.base+"/mcp")
