@@ -203,7 +203,9 @@ def record_request_activity(plugin, request):
         return False
 
     remote = _get_request_remote_address(request)
-    if _is_loopback_remote(remote):
+    # Requests to the Deck's own LAN IP must not count as phone activity.
+    local = request.transport.get_extra_info("sockname") if getattr(request, "transport", None) else None
+    if _is_loopback_remote(remote) or (isinstance(local, tuple) and local and remote == local[0]):
         return False
 
     now = time.time()

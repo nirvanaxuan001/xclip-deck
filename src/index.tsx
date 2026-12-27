@@ -37,6 +37,7 @@ import { loadTranslations, changeLanguage, getSupportedLanguages, LANGUAGE_NAMES
 import { QRCodeCanvas } from "qrcode.react";
 
 // Define callable functions to communicate with Python backend
+const checkLan = callable<[], {message:string}>("check_lan");
 const startServer = callable<[port: number], { status: string; message: string; url?: string; ip_address?: string; port?: number }>("start_server");
 const stopServer = callable<[], { status: string; message: string }>("stop_server");
 const getServerStatus = callable<[], { running: boolean; port: number; host: string; ip_address?: string; desired?: boolean; healthy?: boolean; last_error?: string; port_in_use?: boolean; thread_alive?: boolean }>("get_server_status");
@@ -960,6 +961,24 @@ const WetypeSettingsTab = () => {
   );
 };
 
+function LanCheck() {
+  const [result, setResult] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    setBusy(true);
+    setResult("");
+    try { setResult((await checkLan()).message); }
+    catch { setResult("无法读取自检结果，请重试"); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={check}>
+      {busy ? "正在检查…" : "局域网自检"}
+    </ButtonItem></PanelSectionRow>
+    {result && <small>{result}</small>}
+  </>;
+}
+
 function ContentBody() {
   const { t } = useTranslation();
   // Initialize with cached global values - this prevents the "flash" effect
@@ -1585,6 +1604,7 @@ function ContentBody() {
             </div>
           </PanelSectionRow>
         )}
+        {serverStatus.running && <LanCheck key={serverStatus.url} />}
       {/* QR Code Section */}
       {serverStatus.running && serverStatus.url && (uiSettings.showQRCode || uiSettings.showUrlText) && (
         <>

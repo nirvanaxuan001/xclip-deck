@@ -57,18 +57,36 @@ class StudioTests(AioHTTPTestCase):
 
     async def test_media_ranges_and_delete(self):
         self.unit.folder.mkdir()
-        name = "XClip_20261201_120000_abcdef.mp4"
-        path = self.unit.folder / name
-        path.write_bytes(b"123456")
-        url = "/api/studio/" + name
-        self.assertEqual((await self.client.get(url)).status, 401)
+        self.assertEqual((await self.client.get("/api/studio/XClip_20261201_120000_abcdef.mp4")).status, 401)
         await self.authorize()
-        response = await self.client.get(url, headers={"Range": "bytes=1-3"})
-        self.assertEqual(response.status, 206)
-        self.assertEqual(await response.read(), b"234")
-        self.assertEqual((await self.post("remove", id="../"+name)).status, 404)
-        self.assertEqual((await self.post("remove", id=name)).status, 200)
-        self.assertFalse(path.exists())
+        for extension in ("mp4", "webm"):
+            name = "XClip_20261201_120000_abcdef." + extension
+            path = self.unit.folder / name
+            path.write_bytes(b"123456")
+            url = "/api/studio/" + name
+            self.assertEqual((await self.post("status")).status, 200)
+            self.assertEqual((await (await self.post("status")).json())["files"][0]["name"], name)
+            response = await self.client.get(url, headers={"Range": "bytes=1-3"})
+            self.assertEqual(response.content_type, "video/" + extension)
+            self.assertEqual(response.status, 206)
+            self.assertEqual(await response.read(), b"234")
+            self.assertEqual((await self.post("remove", id="../"+name)).status, 404)
+            self.assertEqual((await self.post("remove", id=name)).status, 200)
+            self.assertFalse(path.exists())
+
+    async def test_demo_software_encoders(self):
+        common = "fdsrc pngparse pngdec videoconvert videoscale "
+        for encoder in ("x264enc", "openh264enc", "vp8enc", "vp9enc"):
+            webm = encoder.startswith("vp")
+            plugins = common + encoder + (" webmmux" if webm else " h264parse mp4mux webmmux vp8enc")
+            elements = "\n".join("plugin: "+x+": description" for x in plugins.split())
+            with patch.object(studio.os, "access", return_value=True), \
+                 patch.object(studio.shutil, "which", return_value=True), \
+                 patch.object(studio.subprocess, "check_output", return_value=elements):
+                cmd = studio.pipeline({"PATH":"/usr/bin"}, 10, False)
+            self.assertIn(encoder, cmd)
+            self.assertEqual("webmmux" in cmd, webm)
+            self.assertEqual("h264parse" in cmd, not webm)
 
     async def test_start_guard_and_unload(self):
         await self.authorize()

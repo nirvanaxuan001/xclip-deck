@@ -10,6 +10,7 @@ import socket
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -89,6 +90,16 @@ class RemoteUiRouteTests(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(body)
         self.assertEqual(payload["status"], "ok")
         self.assertIn(payload["wetype"], ("disabled", "running", "error", "unavailable"))
+
+    async def test_lan_self_check(self):
+        with patch.object(server_lifecycle.utils, "get_ip_address", return_value="127.0.0.1"):
+            result = await server_lifecycle.check_lan(self.plugin)
+            self.assertIn("局域网地址", result["message"])
+        with patch.object(server_lifecycle.utils, "get_ip_address", return_value="192.168.1.2"), \
+                patch.object(server_lifecycle, "_lan_health", return_value=True) as probe:
+            result = await server_lifecycle.check_lan(self.plugin)
+            probe.assert_called_once_with("192.168.1.2", self.port)
+            self.assertIn("Deck 自测通过", result["message"])
 
     async def test_wetype_redirect(self):
         status, _body, headers = fetch(self.port, "/wetype")

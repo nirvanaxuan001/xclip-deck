@@ -50,7 +50,7 @@ function videos(files) {
       card.insertBefore(v,row);
     }
     if (!i) preview(); else node(row,"button","预览",preview);
-    const download = node(row,"a","下载 MP4");
+    const download = node(row,"a",name.endsWith(".webm") ? "下载 WebM" : "下载 MP4");
     download.href = url+"?download=1";
     download.download = name;
     download.className = "download";

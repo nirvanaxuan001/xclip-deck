@@ -232,7 +232,7 @@ func (g *gateway) mcp(w http.ResponseWriter, r *http.Request) {
 		fail(w)
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "POST", "http://127.0.0.1:59272/mcp", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.Context(), "POST", fmt.Sprintf("http://127.0.0.1:%d/mcp", g.cfg.Port), bytes.NewReader(body))
 	if err != nil {
 		fail(w)
 		return

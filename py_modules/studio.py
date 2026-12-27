@@ -17,6 +17,7 @@ import wetype_sync
 
 RESERVE = 512 * 1024**2
 MAX_SECONDS = 1800
+VIDEO_NAME = re.compile(r"XClip_\d{8}_\d{6}_[a-f0-9]{6}\.(?:mp4|webm)")
 
 
 def pipeline(env, fps, audio):
@@ -33,13 +34,20 @@ def pipeline(env, fps, audio):
     demo = fps == 10
     if demo and not os.access("/usr/bin/gamescopectl", os.X_OK):
         raise ValueError("演示录制需要 gamescopectl")
-    if demo and encoder not in elements and "x264enc" in elements:
-        encoder = "x264enc"
-    required = {encoder, "h264parse", "mp4mux"}
+    webm = False
+    required = {"h264parse", "mp4mux"}
     if demo:
+        h264 = ("vah264enc", "vaapih264enc", "x264enc", "openh264enc")
+        encoder = next((x for x in h264 if x in elements and required <= elements), None)
+        if not encoder:
+            encoder = next((x for x in ("vp8enc", "vp9enc") if x in elements), None)
+            if not encoder or "webmmux" not in elements:
+                raise ValueError("演示录制缺少可用编码组合，需要 H.264 + h264parse + mp4mux 或 VP8/VP9 + webmmux")
+            webm = True
+            required = {"webmmux"}
         required.update(("fdsrc", "pngparse", "pngdec", "videoconvert", "videoscale"))
     else:
-        required.update(("pipewiresrc", "videorate", post))
+        required.update((encoder, "pipewiresrc", "videorate", post))
     if audio:
         aac = next((x for x in ("avenc_aac", "fdkaacenc", "faac", "voaacenc") if x in elements), "avenc_aac")
         required.update(("pulsesrc", "audioconvert", "aacparse", aac))
@@ -53,13 +61,22 @@ def pipeline(env, fps, audio):
     else:
         cmd += ["pipewiresrc", "do-timestamp=true", "!", "queue", "!", "videorate",
                 "drop-only=true", f"max-rate={fps}", "!", post]
-    cmd += ["!", "video/x-raw,width=1280,height=800,format=NV12",
-            "!", encoder, f"bitrate={10000 if fps == 60 else 5000}"]
-    if encoder == "x264enc":
-        cmd += ["speed-preset=ultrafast", "tune=zerolatency"]
-    cmd += [("keyframe-period=" if encoder == "vaapih264enc" else "key-int-max=") + str(10 if demo else 60),
-            "!", "h264parse", "!", "queue", "!", "mp4mux", "name=mux", "fragment-duration=1000",
-            "!", "filesink", "location=recording.part"]
+    fmt = "I420" if webm or encoder == "openh264enc" else "NV12"
+    cmd += ["!", f"video/x-raw,width=1280,height=800,format={fmt}", "!", encoder]
+    if webm:
+        cmd += ["deadline=1", "cpu-used=6", "threads=4", "target-bitrate=4000000",
+                "keyframe-max-dist=10", "!", "queue", "!", "webmmux"]
+    else:
+        if encoder == "openh264enc":
+            cmd += ["bitrate=5000000", "gop-size=10"]
+        else:
+            cmd += [f"bitrate={10000 if fps == 60 else 5000}"]
+            if encoder == "x264enc":
+                cmd += ["speed-preset=ultrafast", "tune=zerolatency"]
+            key = "keyframe-period" if encoder == "vaapih264enc" else "key-int-max"
+            cmd += [f"{key}={10 if demo else 60}"]
+        cmd += ["!", "h264parse", "!", "queue", "!", "mp4mux", "name=mux", "fragment-duration=1000"]
+    cmd += ["!", "filesink", "location=recording.part"]
     if audio:
         try:
             sink = run("pactl", "get-default-sink")
@@ -199,6 +216,7 @@ class Studio:
             if fps == 10:
                 env["GAMESCOPE_WAYLAND_DISPLAY"] = os.getenv("GAMESCOPE_WAYLAND_DISPLAY") or "gamescope-0"
             cmd = pipeline(env, int(fps), audio)
+            self.extension = ".webm" if "webmmux" in cmd else ".mp4"
             self.work = self.folder / (time.strftime("XClip_%Y%m%d_%H%M%S_") + secrets.token_hex(3))
             self.work.mkdir(mode=0o700)
             self.part = self.work / "recording.part"
@@ -259,7 +277,7 @@ class Studio:
                     proc.wait(timeout=2)
             self.proc = None
             if proc.returncode == 0 and self.ready():
-                self.part.replace(self.folder / (self.work.name + ".mp4"))
+                self.part.replace(self.folder / (self.work.name + self.extension))
                 self.work.rmdir()
             else:
                 self.error = self.error or "录制未正常完成，未生成可播放文件"
@@ -268,7 +286,7 @@ class Studio:
                     self.work.rmdir()
 
     def video(self, name):
-        if not isinstance(name, str) or not re.fullmatch(r"XClip_\d{8}_\d{6}_[a-f0-9]{6}\.mp4", name):
+        if not isinstance(name, str) or not VIDEO_NAME.fullmatch(name):
             raise web.HTTPNotFound()
         path = self.folder / name
         if path.is_symlink() or not path.is_file():
@@ -290,8 +308,8 @@ class Studio:
             elif action != "status":
                 raise web.HTTPBadRequest()
             files = [dict(name=p.name, size=p.stat().st_size)
-                     for p in sorted(self.folder.glob("XClip_*.mp4"), reverse=True)
-                     if p.is_file() and not p.is_symlink()]
+                     for p in sorted(self.folder.glob("XClip_*.*"), reverse=True)
+                     if VIDEO_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
             return dict(recording=bool(self.proc), ready=bool(self.proc and self.ready()),
                         elapsed=int(time.monotonic()-self.started) if self.proc else 0,
                         error=self.error, files=files)
@@ -322,7 +340,8 @@ def routes(app, plugin):
         studio.check(request)
         path = studio.video(request.match_info["name"])
         disposition = "attachment" if "download" in request.query else "inline"
-        return web.FileResponse(path, headers={"Cache-Control": "private, no-store",
+        return web.FileResponse(path, headers={"Content-Type": "video/" + path.suffix[1:],
+                                             "Cache-Control": "private, no-store",
                                              "Content-Disposition": f'{disposition}; filename="{path.name}"'})
 
     app.router.add_post("/api/studio", control)

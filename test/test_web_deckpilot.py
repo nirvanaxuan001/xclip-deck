@@ -80,6 +80,29 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(1.1)
         self.assertIsNone(self.pilot.runner)
 
+    async def test_automatic_port_fallback(self):
+        from unittest.mock import AsyncMock
+        await self.enable("read")
+        with patch.object(deckpilot, "PORT", self.pilot.port):
+            pilot = deckpilot.DeckPilot()
+            self.addAsyncCleanup(pilot.manage, "stop")
+            state = await pilot.manage("control")
+            self.assertEqual(state["mode"], "control")
+            self.assertNotIn(state["port"], (59271, 59272, self.pilot.port))
+            self.assertEqual(pilot.runner.addresses, [("127.0.0.1", state["port"])])
+            pilot.remote.start = AsyncMock(return_value=None)
+            await pilot.manage("public")
+            pilot.remote.start.assert_awaited_once_with(True, pilot.key, "control", state["port"])
+            await pilot.manage("stop")
+            self.assertTrue(self.pilot.live())
+
+    async def test_configured_file_port_reserved(self):
+        pilot = deckpilot.DeckPilot(file_port=lambda: deckpilot.PORT)
+        self.addAsyncCleanup(pilot.manage, "stop")
+        state = await pilot.manage("read")
+        self.assertNotIn(state["port"], (59271, 59272, deckpilot.PORT))
+        self.assertEqual(state["mode"], "read")
+
     async def test_busy_port(self):
         await self.enable("read")
         second = deckpilot.DeckPilot(self.pilot.port)

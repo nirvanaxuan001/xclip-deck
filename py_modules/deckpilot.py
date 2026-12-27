@@ -1,6 +1,8 @@
-"""Loopback-only, short-lived MCP sessions for Steam Deck Game Mode."""
+"""Loopback-only, revocable MCP sessions for Steam Deck Game Mode."""
 import asyncio
 import base64
+import errno
+import socket
 import hmac
 import json
 import os
@@ -15,7 +17,7 @@ import wetype_sync
 from pilot_remote import Remote
 from pilot_ui import Frontend, SCHEMAS
 
-PORT = 59272
+PORT = 59273
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 KEYS = {"up": "Up", "down": "Down", "left": "Left", "right": "Right",
         "confirm": "Return", "back": "Escape"}
@@ -123,11 +125,13 @@ async def capture():
 
 
 class DeckPilot:
-    def __init__(self, port=PORT, frontend=False):
+    def __init__(self, port=None, frontend=False, file_port=None):
         self.remote = Remote()
         self.ui = Frontend() if frontend else None
         self.history = []
-        self.port = port
+        self.fixed_port = port
+        self.file_port = file_port
+        self.port = PORT if port is None else port
         self.runner = self.timer = self.active = None
         self.lock = asyncio.Lock()
         self.deadline = 0
@@ -144,6 +148,30 @@ class DeckPilot:
         return dict(mode=self.mode if self.live() else "off", port=self.port,
                     seconds=None if self.deadline is None else max(0, int(self.deadline-clock())), last=self.last,
                     **capabilities())
+
+    def _listener(self):
+        # Bind before handing the socket to aiohttp. Never probe then release.
+        reserved = {59271, 59272}
+        if self.file_port:
+            reserved.add(self.file_port())
+        for requested in ([self.fixed_port] if self.fixed_port is not None else [PORT, 0, 0, 0, 0]):
+            if self.fixed_port is None and requested in reserved:
+                continue
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                sock.setblocking(False)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("127.0.0.1", requested))
+                if self.fixed_port is None and sock.getsockname()[1] in reserved:
+                    sock.close()
+                    continue
+                sock.listen(128)
+                return sock
+            except OSError as exc:
+                sock.close()
+                if self.fixed_port is not None or exc.errno != errno.EADDRINUSE:
+                    raise
+        raise OSError(errno.EADDRINUSE, "no free loopback port")
 
     async def manage(self, action):
         if action == "test":
@@ -165,11 +193,16 @@ class DeckPilot:
                 app.router.add_route("*", "/mcp", self.handle)
                 runner = web.AppRunner(app, access_log=None, shutdown_timeout=1)
                 await runner.setup()
+                sock = None
                 try:
-                    await web.TCPSite(runner, "127.0.0.1", self.port).start()
-                except OSError:
+                    sock = self._listener()
+                    self.port = sock.getsockname()[1]
+                    await web.SockSite(runner, sock).start()
+                except OSError as exc:
+                    if sock is not None:
+                        sock.close()
                     await runner.cleanup()
-                    return dict(self.status(), error="本地 MCP 端口不可用")
+                    return dict(self.status(), error=f"本地 MCP 监听失败（系统错误 {exc.errno}）")
                 self.runner = runner
                 self.mode = action
                 self.key = secrets.token_hex(16)
@@ -178,8 +211,8 @@ class DeckPilot:
                 self.history.clear()
                 self.timer = asyncio.create_task(self.expire())
             error = ""
-            if action in ("private", "public") and self.live() and self.port == PORT:
-                error = await self.remote.start(action == "public", self.key, self.mode)
+            if action in ("private", "public") and self.live() and self.fixed_port is None:
+                error = await self.remote.start(action == "public", self.key, self.mode, self.port)
             if action == "disconnect":
                 if self.ui:
                     self.ui.clear()

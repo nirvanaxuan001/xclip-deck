@@ -22,6 +22,7 @@ import (
 type config struct {
 	Key, Pin, Mode string
 	Public         bool
+	Port           int
 }
 
 func event(kind, value string) {
@@ -33,7 +34,7 @@ func main() {
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadBytes('\n')
 	var c config
-	if err != nil || json.Unmarshal(line, &c) != nil || len(c.Key) != 32 || len(c.Pin) != 8 || (c.Mode != "control" && c.Mode != "read") {
+	if err != nil || json.Unmarshal(line, &c) != nil || c.Port < 1024 || c.Port > 65535 || c.Port == 59271 || c.Port == 59272 || len(c.Key) != 32 || len(c.Pin) != 8 || (c.Mode != "control" && c.Mode != "read") {
 		return
 	}
 	parent, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)

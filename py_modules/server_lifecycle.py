@@ -18,6 +18,9 @@
 #   start_server_thread, start_watchdog.
 
 import asyncio
+import http.client
+import ipaddress
+import json
 import os
 import re
 import socket
@@ -589,6 +592,41 @@ async def restart_server(plugin, port=None, *, watchdog_event=None):
 # =============================================================================
 # Status (read-only)
 # =============================================================================
+
+def _lan_health(ip, port):
+    # Bind the source to the very address we test. Do not follow redirects or
+    # send a request to a stale address that now belongs to another device.
+    address = ipaddress.IPv4Address(ip)
+    if address.is_loopback or address.is_unspecified or address.is_multicast:
+        return False
+    conn = http.client.HTTPConnection(ip, port, timeout=2, source_address=(ip, 0))
+    try:
+        conn.request("GET", HEALTH_ENDPOINT)
+        response = conn.getresponse()
+        data = json.loads(response.read(4096))
+        return (response.status == 200 and isinstance(data, dict)
+                and data.get("plugin") == "xclip-deck" and data.get("status") == "ok"
+                and data.get("pid") == os.getpid())
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+async def check_lan(plugin):
+    port = plugin.server_port
+    generation = plugin.server_generation
+    _, healthy = await probe_service(plugin, port)
+    if not healthy:
+        return {"message": "本机健康检查失败，请检查文件服务是否启动"}
+    ip = await asyncio.to_thread(utils.get_ip_address, force_refresh=True)
+    passed = await asyncio.to_thread(_lan_health, ip, port)
+    if generation != plugin.server_generation or port != plugin.server_port or not plugin.server_running:
+        return {"message": "服务状态已变化，请重新检查"}
+    if passed:
+        return {"message": f"Deck 自测通过 · {ip}:{port}。手机可达性请用手机扫码验证。"}
+    return {"message": f"本机服务正常，局域网地址 {ip}:{port} 自测失败，请核对网络和端口。"}
+
 
 async def get_server_status(plugin):
     """Return a read-only snapshot. Never mutates switch file or handles."""

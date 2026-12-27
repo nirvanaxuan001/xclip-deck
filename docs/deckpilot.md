@@ -1,4 +1,4 @@
-# DeckPilot Beta 13 · 手机配对与真机验收
+# DeckPilot Beta 14 · 手机配对与真机验收
 
 ## 用手机配对
 
@@ -15,6 +15,10 @@
 
 在 Decky 从 ZIP 安装 GitHub 预发布附件。进入游戏模式 → 快速访问菜单（QAM）→ XClip Deck → DeckPilot · MCP。服务默认关闭，不需要开启 XClip 文件服务。建议测试期间关闭文件服务，尤其避免在非可信网络开放原有文件管理和终端。
 
+## 端口与自检
+
+XClip 文件服务默认使用 TCP 59271。MCP 只监听本机，首选 59273，并避开 Friendeck 的 59272 和已配置的文件服务端口。首选端口被占用时自动选空闲端口，实际值以 DeckPilot 面板为准。私网与 Funnel 地址不变。使用 SSH 时只需将下方转发规则最右侧的目标端口改为实际值。
+
 ## 先验证本机
 
 1. 记录游戏模式套接字、gamescopectl、xdotool 的检测结果。只表示文件存在。打开无私人信息的页面，点击「测试截图并丢弃」。成功表示已拿到完整 PNG 文件，图层内容另行确认。不要关闭 SteamOS 只读保护。
@@ -24,7 +28,7 @@
 ## 从远端连接
 
 1. 在面板中点「连接 Tailscale 私网」，首测优先用此方式。确认后由内置 pilotnet 以独立节点身份运行。使用自己的手机扫描登录二维码，在 Tailscale 允许加入设备。需启用 MagicDNS 和 HTTPS 证书。私网访问要求调用工具的机器也能访问该 Tailnet，只有手机加入不能让云端客户端获得访问权。
-2. 要测试云端 MCP，先断开私网，再明确选择「连接公网 Funnel」。需账号、网络和 tailnet 策略允许 [Funnel](https://tailscale.com/kb/1223/funnel)。Funnel 会公开 HTTPS 地址，证书域名可见。网关仅提供 OAuth 和 /mcp，不代理文件服务。不要对外转发 59271 或 59272。
+2. 要测试云端 MCP，先断开私网，再明确选择「连接公网 Funnel」。需账号、网络和 tailnet 策略允许 [Funnel](https://tailscale.com/kb/1223/funnel)。Funnel 会公开 HTTPS 地址，证书域名可见。网关仅提供 OAuth 和 /mcp，不代理文件服务。不要对外转发文件服务端口或本机 MCP 端口。
 3. 在支持 Streamable HTTP、动态客户端注册、OAuth 授权码 + PKCE S256 的客户端新建远程 MCP。填写面板显示的完整 https://…ts.net/mcp。二维码为地址文本，直接用浏览器打开可能显示未授权。首次签发证书需要时间。
 4. 客户端打开授权网页后，核对网页域名与面板一致、回调地址属于发起连接的客户端。在 Deck 上显示远程配对码，只在该授权页输入 8 位码。绝不把登录二维码、授权码、令牌或含它们的截图发给 AI。五次输错或配对中断时断开远程连接再开启。
 5. 显示码后等 25 秒再请求截图。截图不检查菜单、锁屏或敏感页面，可能包含隐私内容。控件和输入操作仍检查这些状态。检测只覆盖 Decky 可见的部分页面，不能可靠识别所有游戏和系统弹窗。
@@ -61,14 +65,14 @@
 支持非浏览器 MCP 客户端。若已有 SSH，可在客户端电脑运行以下命令，将 DECK_IP 替换为 Deck 地址。
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:59272:127.0.0.1:59272 deck@DECK_IP
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:59273:127.0.0.1:59273 deck@DECK_IP
 ```
 
-客户端连接 http://127.0.0.1:59272/mcp，凭据使用面板显示的本机 Bearer 令牌。本机端口不接受有 Origin 的浏览器请求。可选 Codex CLI 配置如下，在客户端环境中安全设置 DECKPILOT_TOKEN。
+客户端连接 http://127.0.0.1:59273/mcp，凭据使用面板显示的本机 Bearer 令牌。本机端口不接受有 Origin 的浏览器请求。可选 Codex CLI 配置如下，在客户端环境中安全设置 DECKPILOT_TOKEN。
 
 ```toml
 [mcp_servers.deckpilot]
-url = "http://127.0.0.1:59272/mcp"
+url = "http://127.0.0.1:59273/mcp"
 bearer_token_env_var = "DECKPILOT_TOKEN"
 ```
 

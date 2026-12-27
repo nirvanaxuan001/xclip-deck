@@ -18,7 +18,7 @@ type localTransport func(*http.Request) (*http.Response, error)
 func (f localTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestOAuth(t *testing.T) {
-	g := newGateway("https://deck.test", config{Key: "secret", Pin: "12345678", Mode: "read"}, time.Now().Add(time.Minute))
+	g := newGateway("https://deck.test", config{Port: 49211, Key: "secret", Pin: "12345678", Mode: "read"}, time.Now().Add(time.Minute))
 	request := func(method, path, body, token string, want int) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, g.base+path, strings.NewReader(body))
 		r.Header.Set("Origin", g.base)
@@ -68,7 +68,7 @@ func TestOAuth(t *testing.T) {
 	request("POST", "/token", f.Encode(), "", 400)
 	request("POST", "/mcp", "{}", "secret", 401)
 	g.local.Transport = localTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != "http://127.0.0.1:59272/mcp" || r.Header.Get("Authorization") != "Bearer secret" {
+		if r.URL.String() != "http://127.0.0.1:49211/mcp" || r.Header.Get("Authorization") != "Bearer secret" {
 			t.Fatal("unexpected upstream")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil

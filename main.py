@@ -137,7 +137,7 @@ class Plugin:
         decky.logger.info("xclip-deck plugin initialized")
         config.logger.info("xclip-deck plugin initialized (config logger)")
         self.main_loop = asyncio.get_running_loop()
-        self._pilot = deckpilot.DeckPilot(frontend=True)
+        self._pilot = deckpilot.DeckPilot(frontend=True, file_port=lambda: self.server_port)
         server_lifecycle.init_lifecycle(self)
         
         # Ensure required directories exist
@@ -275,6 +275,9 @@ class Plugin:
         """Get server status - delegate to server_manager"""
         return await server_manager.get_server_status(self)
     
+    async def check_lan(self) -> dict:
+        return await server_lifecycle.check_lan(self)
+
     async def get_ip_address(self) -> dict:
         """Get device IP address"""
         try:
