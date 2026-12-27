@@ -1,18 +1,14 @@
-# XClip Deck - Steam Deck 文件传输 + 微信输入法剪贴板同步
+# XClip Deck
 
 [中文](README.md) | [English](README-English.md)
 
-XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传文件、管理文件，并把微信输入法的
-「跨设备粘贴」接到 Deck 的剪贴板上。它是 [Friendeck](https://github.com/panyiwei-home/Friendeck)
-的衍生版本，在保留原有文件传输能力的基础上，重写了服务端生命周期，并新增了微信输入法剪贴板通道。
+XClip Deck 是一款 Steam Deck 的 Decky Loader 插件。你可以在游戏模式下用手机浏览器传输文件、管理媒体、查看剪贴板历史和录制屏幕，也可以通过微信输入法在手机与 Deck 之间同步文本。
 
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Steam%20Deck-orange.svg)
 
 ## 目录
 
-- [与上游的关系（Fork 来源）](#与上游的关系fork-来源)
-- [界面预览](#界面预览)
 - [核心功能](#核心功能)
 - [微信输入法剪贴板同步](#微信输入法剪贴板同步)
 - [先决条件](#先决条件)
@@ -25,35 +21,10 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 - [许可证](#许可证)
 - [致谢](#致谢)
 
-## 与上游的关系（Fork 来源）
-
-本项目是 **Friendeck**（早期名为 **Decky-send**，作者 Panyiwei）的 fork：
-
-- 上游仓库：<https://github.com/panyiwei-home/Friendeck>
-- 本仓库：<https://github.com/nirvanaxuan001/xclip-deck>
-- 许可证沿用上游的 GPL-3.0
-
-相比上游，本 fork 的主要改动：
-
-| 改动 | 说明 |
-| --- | --- |
-| **服务端自愈** | 重写启动/停止/watchdog：修正监听 socket 的归属、健康检查改用 `GET /api/health`、卡死时自动回收并重启，不再需要重启 Deck |
-| **微信输入法剪贴板** | 新增 WeType「跨设备粘贴」通道：内置 `wxclipd`、配对码绑定、默认 90 秒轮询、一键「立即同步」 |
-| **网页配对入口** | 远程网页新增 `/wetype.html` 与悬浮入口，手机上就能完成绑定 |
-| **品牌与数据隔离** | 更名为 XClip Deck，日志/数据目录/通知均独立，可与上游版本共存而不冲突 |
-| **二进制分发** | 插件包内置 Linux x86_64 的 `wxclipd`，Deck 端无需编译或额外安装 |
-
-> 微信输入法通道依赖社区还原的非官方协议（见 `wetype/VENDOR.md`），与腾讯/微信无关联，官方改版后可能失效。
-> 文件传输、文件管理、媒体管理等其余功能来自上游 Friendeck。
-
-## 界面预览
-
-<img width="1024" height="50%" alt="XClip Deck 界面" src="https://github.com/user-attachments/assets/8ba29128-50e4-4217-8e8a-81410c7758de" />
-
-> 截图为上游版本的界面；本 fork 新增的「微信输入法」面板与 `/wetype.html` 配对页尚未更新截图。
-
 ## 核心功能
 
+- **[手机录屏与剪贴板历史](docs/studio-preview.md)** - 用手机开始和停止录制，预览或下载视频。录制 Decky 菜单时选择「侧边栏演示 · 10 FPS」。剪贴板历史支持置顶、暂停和清空。
+- **[DeckPilot 游戏模式 MCP](docs/deckpilot.md)** - 默认关闭。授权后可查询设备状态、截图或操作界面，支持 Tailscale 私网和 Funnel。
 - **微信输入法剪贴板同步** - 手机复制 → Deck 粘贴，Deck 复制 → 手机可见。默认 90 秒兜底轮询，随时可「立即同步」主动拉取；支持在 QAM 或手机网页输入 6 位配对码完成绑定、查看/解绑已绑定设备。
 - **服务端自愈，不用重启 Deck** - HTTP 服务卡住（端口占用但无响应）时会被看门狗检测并自动回收重启；端口被其它进程占用时面板会给出明确报错，而不是假装启动成功。
 - **局域网无线传输** - 手机或电脑浏览器直接把文件传到 Deck 的下载目录，支持拖拽、分块上传与完整性校验。
@@ -61,7 +32,7 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 - **媒体管理** - 集中浏览 Deck 截图与视频，多选后批量下载。
 - **文本剪贴板** - 在网页里输入长文本发给 Deck，解决手柄打字难题；可开启「收到文本后自动复制到剪贴板」。
 - **扫码即连 / 无需客户端** - 插件生成二维码与地址，接收端只需要一个现代浏览器。
-- **网页终端**（上游功能）- 在网页里执行命令并查看输出，便于应急排查。
+- **网页终端** - 在网页里执行命令并查看输出，便于应急排查。
 
 ## 微信输入法剪贴板同步
 
@@ -96,8 +67,6 @@ XClip Deck 是一个 Decky Loader 插件：用手机浏览器给 Steam Deck 传�
 5. 安装完成后 QAM 中会出现 **XClip Deck**。
 
 > Release 由 CI 在推送 `v*` tag 时自动构建（见 `.github/workflows/release.yaml`）。如果还没有 Release，也可以在 Actions 的 `Build` 运行里下载 `xclip-deck` artifact 临时安装。
-
-> 如果此前装过 **Friendeck**，它和本插件是两个独立插件，建议先卸载旧版，避免同时运行抢占 59271 端口。
 
 ## 快速开始
 
@@ -167,11 +136,11 @@ git push origin v1.0.0     # CI 会构建并创建 Release，附件为可安装�
 
 ## 许可证
 
-本项目沿用上游的 GPL-3.0，详见 [LICENSE](LICENSE)。内置的 `wxclipd` 与其协议层使用 MIT / Apache-2.0，见 [wetype/VENDOR.md](wetype/VENDOR.md)。
+本项目采用 GPL-3.0，详见 [LICENSE](LICENSE)。内置的 `wxclipd` 与其协议层使用 MIT / Apache-2.0，见 [wetype/VENDOR.md](wetype/VENDOR.md)。
 
 ## 致谢
 
-- **Friendeck / Decky-send**（Panyiwei）—— 本项目的上游，文件传输、文件管理器、媒体管理等能力来自它。
+- XClip Deck 最初基于 Panyiwei 的 [Friendeck](https://github.com/panyiwei-home/Friendeck)（原名 Decky-send，GPL-3.0）开发。
 - **Decky Loader** —— 插件运行环境。
 - **[wetype-clipboard-sync-linux](https://github.com/YuleBest/wetype-clipboard-sync-linux)** —— 微信输入法跨设备粘贴的 Linux 实现（`wxclipd`，MIT）。
 - **[wx-ime-sdk](https://github.com/mkdir700/wx-ime-sdk)** —— 协议层实现（Apache-2.0）。
