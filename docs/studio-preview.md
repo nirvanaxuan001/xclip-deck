@@ -16,7 +16,7 @@
 
 ## 30/60 FPS 模式的依赖和限制
 
-本包未内置 GStreamer 运行时。需要 gst-launch-1.0、gst-inspect-1.0、pipewiresrc、videorate、H.264 VA 编码器及后处理器（vah264enc + vapostproc 或 vaapih264enc + vaapipostproc）、h264parse 和 mp4mux。声音还需要 pactl、默认输出的 monitor、pulsesrc、audioconvert、AAC 编码和解析组件。未指定麦克风。缺少声音依赖可先关掉系统声音。不要为了试用关闭 SteamOS 只读保护。
+本包未内置 GStreamer。需要 gst-launch-1.0、gst-inspect-1.0、pipewiresrc 和 videorate。优先使用 VA 硬件编码，缺少配套后处理器时尝试 videoconvert 和 videoscale。缺少硬件编码器时按上文顺序尝试软件 H.264 或 WebM，可能增加 CPU 负载，建议先试 30 FPS。系统声音需要 pactl、默认输出的 monitor、pulsesrc 和 audioconvert。MP4 另需 AAC 编码器和 aacparse，WebM 另需 audioresample 和 Opus 或 Vorbis 编码器。缺少声音组件时可关闭系统声音重试。
 
 30/60 FPS 使用游戏会话默认 PipeWire 视频源。只有实机能确认是否可用及包含哪些图层。画面为 1280×800，帧率是上限。外接显示器及其他宽高比未适配。切换音频输出后需重新录制。
 

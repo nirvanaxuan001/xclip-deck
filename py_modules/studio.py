@@ -28,47 +28,60 @@ def pipeline(env, fps, audio):
     if not all(shutil.which(cmd, path=env["PATH"]) for cmd in ("gst-inspect-1.0", "gst-launch-1.0")):
         raise ValueError("缺少 GStreamer 工具 gst-inspect / gst-launch")
     elements = set(re.findall(r":\s+([\w-]+):", run("gst-inspect-1.0")))
-    modern = "vah264enc" in elements
-    encoder = "vah264enc" if modern else "vaapih264enc"
-    post = "vapostproc" if modern else "vaapipostproc"
     demo = fps == 10
     if demo and not os.access("/usr/bin/gamescopectl", os.X_OK):
         raise ValueError("演示录制需要 gamescopectl")
-    webm = False
-    required = {"h264parse", "mp4mux"}
-    if demo:
-        h264 = ("vah264enc", "vaapih264enc", "x264enc", "openh264enc")
-        encoder = next((x for x in h264 if x in elements and required <= elements), None)
-        if not encoder:
-            encoder = next((x for x in ("vp8enc", "vp9enc") if x in elements), None)
-            if not encoder or "webmmux" not in elements:
-                raise ValueError("演示录制缺少可用编码组合，需要 H.264 + h264parse + mp4mux 或 VP8/VP9 + webmmux")
-            webm = True
-            required = {"webmmux"}
-        required.update(("fdsrc", "pngparse", "pngdec", "videoconvert", "videoscale"))
+    source = {"fdsrc", "pngparse", "pngdec"} if demo else {"pipewiresrc", "videorate"}
+    if source - elements:
+        raise ValueError("缺少 GStreamer 组件 " + ", ".join(sorted(source - elements))
+                         + ("" if demo else "，可改用侧边栏演示 10 FPS"))
+
+    def available(names):
+        return next((name for name in names if name in elements), None)
+
+    aac = available(("avenc_aac", "fdkaacenc", "faac", "voaacenc"))
+    opus = available(("opusenc", "vorbisenc"))
+    if audio and not {"pulsesrc", "audioconvert"} <= elements:
+        raise ValueError("缺少 pulsesrc 或 audioconvert，请关闭系统声音后重试")
+
+    # Select a complete path, including the container's compatible audio codec.
+    posts = {"vah264enc": "vapostproc", "vaapih264enc": "vaapipostproc"}
+    convert = ["videoconvert", "!", "videoscale"]
+    for encoder in ("vah264enc", "vaapih264enc", "x264enc", "openh264enc", "vp8enc", "vp9enc"):
+        if encoder not in elements:
+            continue
+        post = posts.get(encoder)
+        if not demo and post in elements:
+            filters = [post]
+        elif {"videoconvert", "videoscale"} <= elements:
+            filters = convert
+        else:
+            continue
+        webm = encoder.startswith("vp")
+        if webm:
+            if "webmmux" in elements and (not audio or (opus and "audioresample" in elements)):
+                break
+        elif {"h264parse", "mp4mux"} <= elements and (not audio or (aac and "aacparse" in elements)):
+            break
     else:
-        required.update((encoder, "pipewiresrc", "videorate", post))
-    if audio:
-        aac = next((x for x in ("avenc_aac", "fdkaacenc", "faac", "voaacenc") if x in elements), "avenc_aac")
-        required.update(("pulsesrc", "audioconvert", "aacparse", aac))
-    missing = required - elements
-    if missing:
-        raise ValueError("缺少 GStreamer 组件 " + ", ".join(sorted(missing)))
+        if audio:
+            raise ValueError("没有匹配的音视频编码组合，请关闭系统声音后重试")
+        raise ValueError("缺少可用录制组合，请检查视频转换组件及 H.264 + h264parse + mp4mux 或 VP8/VP9 + webmmux")
     cmd = ["gst-launch-1.0", "-e", "-q"]
     if demo:
-        cmd += ["fdsrc", "!", "image/png,framerate=10/1", "!", "pngparse", "!", "pngdec",
-                "!", "videoconvert", "!", "videoscale"]
+        cmd += ["fdsrc", "!", "image/png,framerate=10/1", "!", "pngparse", "!", "pngdec"]
     else:
         cmd += ["pipewiresrc", "do-timestamp=true", "!", "queue", "!", "videorate",
-                "drop-only=true", f"max-rate={fps}", "!", post]
+                "drop-only=true", f"max-rate={fps}"]
+    cmd += ["!", *filters]
     fmt = "I420" if webm or encoder == "openh264enc" else "NV12"
     cmd += ["!", f"video/x-raw,width=1280,height=800,format={fmt}", "!", encoder]
     if webm:
         cmd += ["deadline=1", "cpu-used=6", "threads=4", "target-bitrate=4000000",
-                "keyframe-max-dist=10", "!", "queue", "!", "webmmux"]
+                f"keyframe-max-dist={fps}", "!", "queue", "!", "webmmux", "name=mux"]
     else:
         if encoder == "openh264enc":
-            cmd += ["bitrate=5000000", "gop-size=10"]
+            cmd += ["bitrate=5000000", f"gop-size={fps}"]
         else:
             cmd += [f"bitrate={10000 if fps == 60 else 5000}"]
             if encoder == "x264enc":
@@ -85,8 +98,9 @@ def pipeline(env, fps, audio):
             raise ValueError("无法读取系统声音，请关闭声音后重试")
         if not re.fullmatch(r"[\w.:-]+", sink) or sink + ".monitor" not in monitors:
             raise ValueError("找不到系统输出监听源，请关闭声音后重试")
-        cmd += ["pulsesrc", f"device={sink}.monitor", "!", "queue", "!", "audioconvert",
-                "!", aac, "!", "aacparse", "!", "queue", "!", "mux.audio_0"]
+        cmd += ["pulsesrc", f"device={sink}.monitor", "!", "queue", "!", "audioconvert"]
+        cmd += ["!", "audioresample", "!", opus] if webm else ["!", aac, "!", "aacparse"]
+        cmd += ["!", "queue", "!", "mux.audio_0"]
     return cmd
 
 
@@ -242,7 +256,7 @@ class Studio:
                 try:
                     elapsed = time.monotonic() - self.started
                     if proc.poll() is not None:
-                        self.error = ("全图层录制退出，请检查 gamescopectl 和编码器" if self.demo_stop else "录制进程退出，请检查 PipeWire 和 VA-API")
+                        self.error = ("全图层录制退出，请检查 gamescopectl 和编码器" if self.demo_stop else "录制进程退出，请检查 PipeWire 视频源和编码器")
                     elif elapsed >= MAX_SECONDS or shutil.disk_usage(self.folder).free < RESERVE:
                         self.error = "已达到时长或磁盘空间限制"
                     elif elapsed > 12 and not self.ready():

@@ -88,6 +88,34 @@ class StudioTests(AioHTTPTestCase):
             self.assertEqual("webmmux" in cmd, webm)
             self.assertEqual("h264parse" in cmd, not webm)
 
+    async def test_live_encoder_selection(self):
+        common = "pipewiresrc videorate videoconvert videoscale vp8enc webmmux "
+        def command(extra="", audio=False, fps=30, base=common):
+            registry = "\n".join("plugin: "+x+": description" for x in (base + extra).split())
+            with patch.object(studio.shutil, "which", return_value=True), \
+                 patch.object(studio.subprocess, "check_output",
+                              side_effect=[registry, "out", "out.monitor"]):
+                return studio.pipeline({"PATH": "/usr/bin"}, fps, audio)
+
+        for fps in (30, 60):
+            cmd = command(fps=fps)
+            for item in ("pipewiresrc", f"max-rate={fps}", "vp8enc", "webmmux"):
+                self.assertIn(item, cmd)
+            self.assertNotIn("fdsrc", cmd)
+        mp4 = "h264parse mp4mux x264enc "
+        self.assertIn("x264enc", command(mp4))
+        self.assertIn("vapostproc", command(mp4 + "vah264enc vapostproc"))
+        sound = "pulsesrc audioconvert audioresample opusenc "
+        cmd = command(mp4 + sound, True)
+        for item in ("opusenc", "webmmux", "name=mux", "mux.audio_0"):
+            self.assertIn(item, cmd)
+        self.assertIn("mp4mux", command(mp4 + sound + "avenc_aac aacparse", True))
+        with self.assertRaisesRegex(ValueError, "关闭系统声音"):
+            command("pulsesrc audioconvert", True)
+        with self.assertRaisesRegex(ValueError, "pipewiresrc"):
+            command(base="videorate")
+
+
     async def test_start_guard_and_unload(self):
         await self.authorize()
         proc = Mock(returncode=0)
